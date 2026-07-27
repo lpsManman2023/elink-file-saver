@@ -783,11 +783,21 @@ static NSString *createZipAtPath(NSString *zipPath, NSArray *srcPaths) {
     uint32_t offset = 0;
 
     for (NSString *srcPath in srcPaths) {
-        NSData *data = [NSData dataWithContentsOfFile:srcPath];
-        if (!data) continue;
-
-        uint32_t crc  = (uint32_t)crc32(0, data.bytes, (uInt)data.length);
-        uint32_t sz   = (uint32_t)data.length;
+        // 分块 CRC32（64KB 一块，不整文件加载内存）
+        NSFileHandle *fh = [NSFileHandle fileHandleForReadingAtPath:srcPath];
+        if (!fh) continue;
+        uLong crcVal = crc32(0, NULL, 0);
+        unsigned long long fileSz = 0;
+        while (1) {
+            NSData *chunk = [fh readDataOfLength:65536];
+            if (chunk.length == 0) break;
+            crcVal = crc32(crcVal, chunk.bytes, (uInt)chunk.length);
+            fileSz += chunk.length;
+        }
+        [fh closeFile];
+        if (fileSz == 0 || fileSz > 0x7FFFFFFF) continue;
+        uint32_t crc  = (uint32_t)crcVal;
+        uint32_t sz   = (uint32_t)fileSz;
         const char *fn = [[srcPath lastPathComponent] UTF8String];
         uint16_t fnLen = (uint16_t)strlen(fn);
         uint32_t dt    = dosDateTime();
@@ -813,8 +823,14 @@ static NSString *createZipAtPath(NSString *zipPath, NSArray *srcPaths) {
             @"fnLen": @(fnLen), @"crc": @(crc), @"sz": @(sz), @"dt": @(dt)
         }];
 
-        // ── File data ──
-        fwrite(data.bytes, 1, data.length, fp);
+        // ── File data（分块写入，不整文件进内存） ──
+        NSFileHandle *fhw = [NSFileHandle fileHandleForReadingAtPath:srcPath];
+        while (fhw) {
+            NSData *chunk = [fhw readDataOfLength:65536];
+            if (chunk.length == 0) break;
+            fwrite(chunk.bytes, 1, chunk.length, fp);
+        }
+        [fhw closeFile];
         offset += headerBytes + sz;
     }
 
