@@ -60,8 +60,8 @@ static void ELKFileSaverInit(void) {
             if ([[NSDate date] timeIntervalSince1970] - last < 86400) return;
 
             UIAlertController *a = [UIAlertController
-                alertControllerWithTitle:@"🐱 喵喵插件 v" MY_VERSION
-                message:[NSString stringWithFormat:@"%@\n\n━━━━━━━━━━━━━━━━\n%@\n━━━━━━━━━━━━━━━━\n✅ 注入成功！\n右上角「📤 导出」→ 浏览文件", timeGreeting(), randomTip()]
+                alertControllerWithTitle:[NSString stringWithFormat:@"🐱 喵喵插件  v" MY_VERSION]
+                message:[NSString stringWithFormat:@"%@\n\n━━━━━━━━━━━━━━━━━━━━\n%@\n━━━━━━━━━━━━━━━━━━━━\n\n✅ 注入成功\n长按导航栏标题 1.5 秒激活工具箱", timeGreeting(), randomTip()]
                 preferredStyle:UIAlertControllerStyleAlert];
             [a addAction:[UIAlertAction actionWithTitle:@"喵～" style:UIAlertActionStyleDefault handler:nil]];
             [a addAction:[UIAlertAction actionWithTitle:@"一天内别说了 🐱" style:UIAlertActionStyleCancel handler:^(UIAlertAction *_) {

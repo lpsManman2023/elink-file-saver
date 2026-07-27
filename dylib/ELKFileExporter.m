@@ -657,19 +657,37 @@ static NSString *shortDate(NSDate *d) {
     NSString *source = d[@"source"];
     NSDate *date = d[@"date"];
 
+    // 🔥 卡片风格：浅灰背景 + 圆角 + 内边距
+    c.backgroundColor = [UIColor clearColor];
+    UIView *card = [[UIView alloc] initWithFrame:(CGRect){{8,3},{tv.bounds.size.width-16,54}}];
+    card.backgroundColor = [[UIColor systemGrayColor] colorWithAlphaComponent:0.06];
+    card.layer.cornerRadius = 8;
+    card.tag = 999;
+    // 清理旧卡片
+    for (UIView *sv in c.contentView.subviews) {
+        if (sv.tag == 999 || sv.tag == 998) [sv removeFromSuperview];
+    }
+    [c.contentView addSubview:card];
+
     BOOL exported = [ELKFileExporter isFileExported:d[@"path"]];
-    c.textLabel.text = [NSString stringWithFormat:@"%@  %@%@", exported ? @"✅" : @"", fileIcon(name), name];
-    c.textLabel.font = [UIFont systemFontOfSize:15];
-    c.textLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    UILabel *titleLabel = [[UILabel alloc] initWithFrame:(CGRect){{12,8},{card.bounds.size.width-40,20}}];
+    titleLabel.text = [NSString stringWithFormat:@"%@%@ %@", exported ? @"✅ " : @"", fileIcon(name), name];
+    titleLabel.font = [UIFont systemFontOfSize:15];
+    titleLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    titleLabel.tag = 998;
+    [card addSubview:titleLabel];
 
     NSString *sizeStr;
     if (sz > 1048576)      sizeStr = [NSString stringWithFormat:@"%.1f MB", sz/1048576.0];
     else if (sz > 1024)    sizeStr = [NSString stringWithFormat:@"%llu KB", sz/1024];
     else                   sizeStr = [NSString stringWithFormat:@"%llu B", sz];
 
-    c.detailTextLabel.text = [NSString stringWithFormat:@"%@  ·  %@  ·  %@", sizeStr, source, shortDate(date)];
-    c.detailTextLabel.textColor = [UIColor grayColor];
-    c.detailTextLabel.font = [UIFont systemFontOfSize:12];
+    UILabel *subLabel = [[UILabel alloc] initWithFrame:(CGRect){{12,30},{card.bounds.size.width-40,16}}];
+    subLabel.text = [NSString stringWithFormat:@"%@ · %@ · %@", sizeStr, source, shortDate(date)];
+    subLabel.font = [UIFont systemFontOfSize:12];
+    subLabel.textColor = [UIColor grayColor];
+    subLabel.tag = 998;
+    [card addSubview:subLabel];
 
     // 多选模式
     if (self.editMode) {
@@ -835,60 +853,99 @@ static NSString *shortDate(NSDate *d) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"⚙️ 喵喵设置";
-    self.view.backgroundColor = [UIColor systemBackgroundColor];
+    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
 
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithTitle:@"✕" style:UIBarButtonItemStylePlain target:self action:@selector(close)];
 
     CGFloat w = self.view.bounds.size.width;
-    CGFloat y = 100;
+    CGFloat ch = 16;
+    CGFloat cw = w - 32;
+    CGFloat y = 20;
 
-    // ── 水印开关 ──
-    UILabel *wmLbl = [[UILabel alloc] initWithFrame:(CGRect){{16,y},{w-80,22}}];
-    wmLbl.text = @"🔒 去水印";
-    wmLbl.font = [UIFont systemFontOfSize:16];
-    [self.view addSubview:wmLbl];
+    // ── 卡片1: 水印设置 ──
+    UIView *c1 = [self makeCard:(CGRect){{16,y},{cw,0}}];
+    UILabel *t1 = [self makeCardTitle:@"🔒 水印设置" at:(CGPoint){16,12} in:c1];
+    y = 34;
 
-    UISwitch *sw = [[UISwitch alloc] initWithFrame:(CGRect){{w - 67, y - 3},{0,0}}];
+    UILabel *wmLbl = [self makeLabel:@"去水印" at:(CGPoint){16,y} w:140 in:c1];
+    UISwitch *sw = [[UISwitch alloc] initWithFrame:(CGRect){{cw-67, y-3},{0,0}}];
     sw.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"meow_watermark_hidden"];
     [sw addTarget:self action:@selector(onWatermarkToggle:) forControlEvents:UIControlEventValueChanged];
-    [self.view addSubview:sw];
+    [c1 addSubview:sw];
+    y += 34;
 
-    y += 30;
-
-    // 已标记类名
     NSArray *saved = [ELKMenuHook savedWatermarkClasses];
-    UILabel *desc = [[UILabel alloc] initWithFrame:(CGRect){{16,y},{w-32,30}}];
-    desc.text = saved.count > 0
+    UILabel *savedLbl = [self makeLabel:saved.count > 0
         ? [NSString stringWithFormat:@"已标记: %@", [saved componentsJoinedByString:@", "]]
-        : @"尚未标记水印视图（点下方按钮）";
-    desc.font = [UIFont systemFontOfSize:11];
-    desc.textColor = [UIColor grayColor];
-    desc.numberOfLines = 2;
-    [self.view addSubview:desc];
+        : @"尚未标记水印视图"
+        at:(CGPoint){16,y} w:cw-32 in:c1];
+    savedLbl.font = [UIFont systemFontOfSize:11];
+    savedLbl.textColor = [UIColor grayColor];
+    savedLbl.numberOfLines = 2;
+    y += [savedLbl sizeThatFits:(CGSize){cw-32, 999}].height + 16;
 
-    y += 40;
+    c1.frame = (CGRect){{16,20},{cw,y}};
+    [self.view addSubview:c1];
 
-    // ── 标记水印按钮 ──
+    // ── 卡片2: 水印标记 ──
+    CGFloat y2 = CGRectGetMaxY(c1.frame) + 20;
+    UIView *c2 = [self makeCard:(CGRect){{16,y2},{cw,0}}];
+    UILabel *t2 = [self makeCardTitle:@"🕵️ 水印标记" at:(CGPoint){16,12} in:c2];
+    CGFloat iy = 34;
+
     UIButton *markBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    markBtn.frame = (CGRect){{16, y},{w - 32, 44}};
-    [markBtn setTitle:@"🕵️ 标记当前页面水印 →" forState:UIControlStateNormal];
-    markBtn.titleLabel.font = [UIFont systemFontOfSize:15];
+    markBtn.frame = (CGRect){{12, iy},{cw-24, 42}};
+    [markBtn setTitle:@"  🕵️ 标记当前页面水印 →" forState:UIControlStateNormal];
+    markBtn.titleLabel.font = [UIFont systemFontOfSize:14];
     markBtn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-    markBtn.titleEdgeInsets = (UIEdgeInsets){0, 12, 0, 0};
-    markBtn.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.1];
-    markBtn.layer.cornerRadius = 10;
+    markBtn.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.08];
+    markBtn.layer.cornerRadius = 8;
     [markBtn addTarget:self action:@selector(openWatermarkMarker) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:markBtn];
+    [c2 addSubview:markBtn];
+    iy += 52;
 
-    y += 52;
+    c2.frame = (CGRect){{16,y2},{cw,iy}};
+    [self.view addSubview:c2];
 
-    UILabel *markDesc = [[UILabel alloc] initWithFrame:(CGRect){{16,y},{w-32,40}}];
-    markDesc.text = @"扫描当前页面所有视图，筛选符合条件的候选\n（全屏/半透明/无交互），选择并标记水印类名。";
-    markDesc.font = [UIFont systemFontOfSize:11];
-    markDesc.textColor = [UIColor grayColor];
-    markDesc.numberOfLines = 3;
-    [self.view addSubview:markDesc];
+    // ── 卡片3: 关于 ──
+    CGFloat y3 = CGRectGetMaxY(c2.frame) + 20;
+    UIView *c3 = [self makeCard:(CGRect){{16,y3},{cw,0}}];
+    UILabel *t3 = [self makeCardTitle:@"💡 关于" at:(CGPoint){16,12} in:c3];
+    CGFloat ay = 34;
+    UILabel *info = [self makeLabel:[NSString stringWithFormat:@"🐱 喵喵插件  v" MY_VERSION "\n南网 eLink 文件助手\n长按标题 1.5 秒激活工具箱"]
+        at:(CGPoint){16,ay} w:cw-32 in:c3];
+    info.font = [UIFont systemFontOfSize:13];
+    info.textColor = [UIColor grayColor];
+    info.numberOfLines = 3;
+    ay += [info sizeThatFits:(CGSize){cw-32, 999}].height + 16;
+    c3.frame = (CGRect){{16,y3},{cw,ay}};
+    [self.view addSubview:c3];
+}
+
+// ── 工具辅助方法 ──
+- (UIView *)makeCard:(CGRect)frame {
+    UIView *v = [[UIView alloc] initWithFrame:frame];
+    v.backgroundColor = [UIColor systemBackgroundColor];
+    v.layer.cornerRadius = 12;
+    v.layer.borderWidth = 0.5;
+    v.layer.borderColor = [[UIColor systemGrayColor] colorWithAlphaComponent:0.15].CGColor;
+    return v;
+}
+- (UILabel *)makeCardTitle:(NSString *)text at:(CGPoint)pos in:(UIView *)parent {
+    UILabel *l = [[UILabel alloc] initWithFrame:(CGRect){pos,{parent.bounds.size.width-32,20}}];
+    l.text = text;
+    l.font = [UIFont boldSystemFontOfSize:14];
+    l.textColor = [UIColor systemBlueColor];
+    [parent addSubview:l];
+    return l;
+}
+- (UILabel *)makeLabel:(NSString *)text at:(CGPoint)pos w:(CGFloat)w in:(UIView *)parent {
+    UILabel *l = [[UILabel alloc] initWithFrame:(CGRect){pos,{w,18}}];
+    l.text = text;
+    l.font = [UIFont systemFontOfSize:14];
+    [parent addSubview:l];
+    return l;
 }
 
 - (void)close {

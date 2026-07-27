@@ -97,8 +97,8 @@ static void hook_pushVC(id self, SEL _cmd, UIViewController *vc, BOOL animated) 
 
     BOOL wmOn = [[NSUserDefaults standardUserDefaults] boolForKey:@"meow_watermark_hidden"];
     UIAlertController *sheet = [UIAlertController
-        alertControllerWithTitle:@"🐱 喵喵工具箱"
-        message:nil
+        alertControllerWithTitle:@"  🐱 喵喵工具箱"
+        message:@"  ─────────────────────"
         preferredStyle:UIAlertControllerStyleActionSheet];
 
     [sheet addAction:[UIAlertAction actionWithTitle:@"📤 导出最新文件"
