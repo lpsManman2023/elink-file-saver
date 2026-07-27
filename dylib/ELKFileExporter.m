@@ -40,14 +40,45 @@ static BOOL isNumericName(NSString *name) {
     return [base rangeOfCharacterFromSet:[[NSCharacterSet decimalDigitCharacterSet] invertedSet]].location == NSNotFound;
 }
 
-// ── 方案4过滤 ──
+// ── 方案4+ 过滤（加固版） ──
 static BOOL shouldIncludeFile(NSString *path, unsigned long long size) {
     if (size < 100) return NO;
     NSString *name = [path lastPathComponent];
-    NSString *ext = [[name pathExtension] lowercaseString];
+    NSString *ext  = [[name pathExtension] lowercaseString];
+
+    // ❌ 系统临时文件
+    if ([name hasPrefix:@"CFNetwork"]) return NO;
+    if ([name hasPrefix:@"NSIRD"]) return NO;
+    if ([name hasPrefix:@"com.apple"]) return NO;
+    if ([name hasPrefix:@"."]) return NO;
+
+    // ❌ 扩展名黑名单（只创建一次）
+    static NSSet *badExts = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        badExts = [NSSet setWithObjects:
+            @"tmp", @"cache", @"idx", @"lock", @"journal", @"wal", @"shm",
+            @"plist", @"db", @"sqlite", @"sqlite3", @"json", @"log", nil];
+    });
+    if ([badExts containsObject:ext]) return NO;
+
+    // ✅ 有扩展名且不在黑名单 → 一定是用户文件
     if (ext.length > 0) return YES;
+
+    // 无扩展名...
+    // ❌ 纯数字名 → eLink 临时中间文件
     if (isNumericName(name)) return NO;
-    if (size > 100000) return YES;
+
+    // ❌ 哈希名（32个十六进制字符以上）→ eLink 加密 blob
+    if (name.length >= 32) {
+        NSCharacterSet *hexSet = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"];
+        NSString *lower = [name lowercaseString];
+        if ([lower rangeOfCharacterFromSet:[hexSet invertedSet]].location == NSNotFound) return NO;
+    }
+
+    // ✅ 无扩展名、非哈希、足够大 → 可能是文档
+    if (size > 200000) return YES;
+
     return NO;
 }
 
@@ -99,8 +130,13 @@ static NSArray *listAllFiles(BOOL forceRefresh) {
             }
         } @catch (...) {}
     }
+    // 🔥 Decript 优先于 Files，同来源再按时间倒序
     [files sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-        return [b[@"date"] compare:a[@"date"]];
+        BOOL aDec = [a[@"source"] isEqualToString:@"Decript"];
+        BOOL bDec = [b[@"source"] isEqualToString:@"Decript"];
+        if (aDec && !bDec) return NSOrderedAscending;   // a(Decript) 排前面
+        if (!aDec && bDec) return NSOrderedDescending;   // b(Decript) 排前面
+        return [b[@"date"] compare:a[@"date"]];          // 同来源按时间倒序
     }];
     g_cachedFiles = files;
     g_cacheTime = [NSDate date];
@@ -921,6 +957,14 @@ static NSString *createZipAtPath(NSString *zipPath, NSArray *srcPaths) {
 }
 
 + (void)shareFileAtPath:(NSString *)filePath {
+    // 🔥 导出前验证文件存在且有内容
+    NSDictionary *attr = [[NSFileManager defaultManager] attributesOfItemAtPath:filePath error:nil];
+    unsigned long long sz = [attr[NSFileSize] unsignedLongLongValue];
+    if (!attr || sz < 100) {
+        NSLog(@"[喵喵] ❌ 导出失败: 文件已不存在或为空 — %@", [filePath lastPathComponent]);
+        [self showAlertWithTitle:@"文件不可用" message:@"文件可能已被清理或移动。\n请关闭后重新打开文件浏览器。"];
+        return;
+    }
     NSURL *url = [NSURL fileURLWithPath:filePath];
     UIActivityViewController *s = [[UIActivityViewController alloc]
         initWithActivityItems:@[url] applicationActivities:nil];
