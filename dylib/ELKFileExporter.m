@@ -966,8 +966,10 @@ static NSString *createZipAtPath(NSString *zipPath, NSArray *srcPaths) {
         uint32_t sig = 0x04034b50;
         fwrite(&sig,    4, 1, fp);   // signature
         fwrite("\x14\x00",2,1,fp);   // version needed (20)
-        fwrite("\x00\x00",2,1,fp);   // flags
-        fwrite("\x00\x00",2,1,fp);   // method (0=store)
+        uint16_t lhFlags = 0x0800;    // flags: bit11=UTF-8 filename
+        fwrite(&lhFlags, 2, 1, fp);
+        uint16_t lhMethod = 0;        // method (0=store)
+        fwrite(&lhMethod, 2, 1, fp);
         fwrite(&dt,     4, 1, fp);   // dos date/time
         fwrite(&crc,    4, 1, fp);   // crc32
         fwrite(&sz,     4, 1, fp);   // compressed size
@@ -1006,7 +1008,8 @@ static NSString *createZipAtPath(NSString *zipPath, NSArray *srcPaths) {
 
         fwrite("\x50\x4b\x01\x02",4,1,fp);
         fwrite("\x14\x00\x14\x00",4,1,fp);
-        fwrite("\x00\x00\x00\x00",4,1,fp);
+        uint32_t cdFlagsAndMethod = 0x00000800;  // flags=0x0800(UTF8)+method=0
+        fwrite(&cdFlagsAndMethod, 4, 1, fp);
         fwrite(&dt,   4, 1, fp);
         fwrite(&crc,  4, 1, fp);
         fwrite(&sz,   4, 1, fp);
