@@ -528,6 +528,8 @@ static NSString *shortDate(NSDate *d) {
         [self buildQuickTags];
     }
 
+}
+
 // ── 下拉刷新 ──
 - (void)onRefresh {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
