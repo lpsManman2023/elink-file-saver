@@ -859,16 +859,15 @@ static NSString *shortDate(NSDate *d) {
         initWithTitle:@"✕" style:UIBarButtonItemStylePlain target:self action:@selector(close)];
 
     CGFloat w = self.view.bounds.size.width;
-    CGFloat ch = 16;
     CGFloat cw = w - 32;
     CGFloat y = 20;
 
     // ── 卡片1: 水印设置 ──
     UIView *c1 = [self makeCard:(CGRect){{16,y},{cw,0}}];
-    UILabel *t1 = [self makeCardTitle:@"🔒 水印设置" at:(CGPoint){16,12} in:c1];
+    [self makeCardTitle:@"🔒 水印设置" at:(CGPoint){16,12} in:c1];
     y = 34;
 
-    UILabel *wmLbl = [self makeLabel:@"去水印" at:(CGPoint){16,y} w:140 in:c1];
+    [self makeLabel:@"去水印" at:(CGPoint){16,y} w:140 in:c1];
     UISwitch *sw = [[UISwitch alloc] initWithFrame:(CGRect){{cw-67, y-3},{0,0}}];
     sw.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"meow_watermark_hidden"];
     [sw addTarget:self action:@selector(onWatermarkToggle:) forControlEvents:UIControlEventValueChanged];
@@ -889,9 +888,9 @@ static NSString *shortDate(NSDate *d) {
     [self.view addSubview:c1];
 
     // ── 卡片2: 水印标记 ──
-    CGFloat y2 = CGRectGetMaxY(c1.frame) + 20;
+    CGFloat y2 = c1.frame.origin.y + c1.frame.size.height + 20;
     UIView *c2 = [self makeCard:(CGRect){{16,y2},{cw,0}}];
-    UILabel *t2 = [self makeCardTitle:@"🕵️ 水印标记" at:(CGPoint){16,12} in:c2];
+    [self makeCardTitle:@"🕵️ 水印标记" at:(CGPoint){16,12} in:c2];
     CGFloat iy = 34;
 
     UIButton *markBtn = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -909,9 +908,9 @@ static NSString *shortDate(NSDate *d) {
     [self.view addSubview:c2];
 
     // ── 卡片3: 关于 ──
-    CGFloat y3 = CGRectGetMaxY(c2.frame) + 20;
+    CGFloat y3 = c2.frame.origin.y + c2.frame.size.height + 20;
     UIView *c3 = [self makeCard:(CGRect){{16,y3},{cw,0}}];
-    UILabel *t3 = [self makeCardTitle:@"💡 关于" at:(CGPoint){16,12} in:c3];
+    [self makeCardTitle:@"💡 关于" at:(CGPoint){16,12} in:c3];
     CGFloat ay = 34;
     UILabel *info = [self makeLabel:[NSString stringWithFormat:@"🐱 喵喵插件  v" MY_VERSION "\n南网 eLink 文件助手\n长按标题 1.5 秒激活工具箱"]
         at:(CGPoint){16,ay} w:cw-32 in:c3];
