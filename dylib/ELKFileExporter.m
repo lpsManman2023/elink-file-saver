@@ -6,6 +6,7 @@
 #import "ELKMenuHook.h"
 #import "ELKRuntimeHelper.h"
 #import <QuickLook/QuickLook.h>
+#import <zlib.h>
 
 // ── 10秒缓存 ──
 static NSArray *g_cachedFiles = nil;
@@ -434,11 +435,31 @@ static NSString *shortDate(NSDate *d) {
         [self dismissViewControllerAnimated:YES completion:^{
             [ELKFileExporter shareFileAtPath:paths.firstObject];
         }];
-    } else {
-        [self dismissViewControllerAnimated:YES completion:^{
-            [ELKFileExporter shareFilesAtPaths:paths];
-        }];
+        return;
     }
+
+    // 多文件 → 弹出打包选择
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:[NSString stringWithFormat:@"导出 %lu 个文件", (unsigned long)paths.count]
+        message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+
+    [sheet addAction:[UIAlertAction actionWithTitle:@"📦 打包为 ZIP"
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
+            [self dismissViewControllerAnimated:YES completion:^{
+                [ELKFileExporter createAndShareZip:paths];
+            }];
+        }]];
+
+    [sheet addAction:[UIAlertAction actionWithTitle:@"📄 分别导出"
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
+            [self dismissViewControllerAnimated:YES completion:^{
+                [ELKFileExporter shareFilesAtPaths:paths];
+            }];
+        }]];
+
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)updateCount {
@@ -741,6 +762,102 @@ static NSString *shortDate(NSDate *d) {
 @end
 
 // ============================================================
+//  ZIP 创建（存不压，用 libz 的 crc32）
+// ============================================================
+static uint32_t dosDateTime(void) {
+    time_t t = time(NULL);
+    struct tm *g = gmtime(&t);
+    uint16_t d = (uint16_t)(((g->tm_year - 80) << 9) | ((g->tm_mon + 1) << 5) | g->tm_mday);
+    uint16_t ti = (uint16_t)((g->tm_hour << 11) | (g->tm_min << 5) | (g->tm_sec / 2));
+    return ((uint32_t)d << 16) | ti;
+}
+
+static NSString *createZipAtPath(NSString *zipPath, NSArray *srcPaths) {
+    FILE *fp = fopen([zipPath UTF8String], "wb");
+    if (!fp) return nil;
+
+    NSMutableArray *entries = [NSMutableArray array];
+    uint32_t offset = 0;
+    NSFileManager *fm = [NSFileManager defaultManager];
+
+    for (NSString *srcPath in srcPaths) {
+        NSData *data = [NSData dataWithContentsOfFile:srcPath];
+        if (!data) continue;
+
+        uint32_t crc  = (uint32_t)crc32(0, data.bytes, (uInt)data.length);
+        uint32_t sz   = (uint32_t)data.length;
+        const char *fn = [[srcPath lastPathComponent] UTF8String];
+        uint16_t fnLen = (uint16_t)strlen(fn);
+        uint32_t dt    = dosDateTime();
+
+        // ── Local File Header ──
+        uint32_t sig = 0x04034b50;
+        fwrite(&sig,    4, 1, fp);   // signature
+        fwrite("\x14\x00",2,1,fp);   // version needed (20)
+        fwrite("\x00\x00",2,1,fp);   // flags
+        fwrite("\x00\x00",2,1,fp);   // method (0=store)
+        fwrite(&dt,     4, 1, fp);   // dos date/time
+        fwrite(&crc,    4, 1, fp);   // crc32
+        fwrite(&sz,     4, 1, fp);   // compressed size
+        fwrite(&sz,     4, 1, fp);   // uncompressed size
+        fwrite(&fnLen,  2, 1, fp);   // filename length
+        fwrite("\x00\x00",2,1,fp);   // extra length
+        fwrite(fn, 1, fnLen, fp);    // filename
+
+        uint32_t headerBytes = 30 + fnLen;
+
+        [entries addObject:@{
+            @"off": @(offset), @"fn": [srcPath lastPathComponent],
+            @"fnLen": @(fnLen), @"crc": @(crc), @"sz": @(sz), @"dt": @(dt)
+        }];
+
+        // ── File data ──
+        fwrite(data.bytes, 1, data.length, fp);
+        offset += headerBytes + sz;
+    }
+
+    // ── Central Directory ──
+    uint32_t cdOff = offset;
+    for (NSDictionary *e in entries) {
+        uint32_t lhOff = [e[@"off"] unsignedIntValue];
+        uint32_t crc   = [e[@"crc"] unsignedIntValue];
+        uint32_t sz    = [e[@"sz"] unsignedIntValue];
+        uint32_t dt    = [e[@"dt"] unsignedIntValue];
+        uint16_t fnLen = [e[@"fnLen"] unsignedShortValue];
+        const char *fn = [e[@"fn"] UTF8String];
+
+        fwrite("\x50\x4b\x01\x02",4,1,fp);
+        fwrite("\x14\x00\x14\x00",4,1,fp);
+        fwrite("\x00\x00\x00\x00",4,1,fp);
+        fwrite(&dt,   4, 1, fp);
+        fwrite(&crc,  4, 1, fp);
+        fwrite(&sz,   4, 1, fp);
+        fwrite(&sz,   4, 1, fp);
+        fwrite(&fnLen,2, 1, fp);
+        fwrite("\x00\x00\x00\x00\x00\x00",6,1,fp);  // extraLen+commentLen+diskStart
+        fwrite("\x00\x00\x00\x00\x00\x00",6,1,fp);  // internal(2)+external(4)
+        fwrite(&lhOff,4, 1, fp);
+        fwrite(fn, 1, fnLen, fp);
+        offset += 46 + fnLen;
+    }
+    uint32_t cdSize = offset - cdOff;
+
+    // ── EOCD ──
+    uint16_t count = (uint16_t)entries.count;
+    fwrite("\x50\x4b\x05\x06",4,1,fp);
+    fwrite("\x00\x00\x00\x00",4,1,fp);
+    fwrite(&count,   2, 1, fp);
+    fwrite(&count,   2, 1, fp);
+    fwrite(&cdSize,  4, 1, fp);
+    fwrite(&cdOff,   4, 1, fp);
+    fwrite("\x00\x00",2, 1, fp);
+
+    fclose(fp);
+    NSLog(@"[喵喵] 📦 ZIP: %u files, %u bytes", count, offset + 22);
+    return zipPath;
+}
+
+// ============================================================
 @implementation ELKFileExporter
 
 + (void)preloadFileList {
@@ -798,6 +915,25 @@ static NSString *shortDate(NSDate *d) {
     }
     dispatch_async(dispatch_get_main_queue(), ^{
         [vc presentViewController:s animated:YES completion:nil];
+    });
+}
+
++ (void)createAndShareZip:(NSArray *)paths {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDateFormatter *f = [[NSDateFormatter alloc] init];
+        f.dateFormat = @"MMdd_HHmmss";
+        NSString *name = [NSString stringWithFormat:@"喵喵导出_%@.zip", [f stringFromDate:[NSDate date]]];
+        NSString *zipPath = [NSTemporaryDirectory() stringByAppendingPathComponent:name];
+        [[NSFileManager defaultManager] removeItemAtPath:zipPath error:nil];
+
+        NSString *created = createZipAtPath(zipPath, paths);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (created) {
+                [ELKFileExporter shareFileAtPath:created];
+            } else {
+                [ELKFileExporter showAlertWithTitle:@"ZIP 创建失败" message:@"无法打包文件。"];
+            }
+        });
     });
 }
 

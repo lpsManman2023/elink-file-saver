@@ -29,6 +29,7 @@ LDFLAGS    = -framework Foundation \
              -framework UIKit \
              -framework UniformTypeIdentifiers \
              -framework QuickLook \
+             -lz \
              -lobjc
 
 .PHONY: all clean
