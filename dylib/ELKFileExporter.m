@@ -152,6 +152,8 @@ static NSString *shortDate(NSDate *d) {
 @property (nonatomic, assign) BOOL editMode;
 @property (nonatomic, strong) NSString *searchText;
 @property (nonatomic, copy)   NSString *previewPath;
+@property (nonatomic, strong) NSLayoutConstraint *countBottomNormal;
+@property (nonatomic, strong) NSLayoutConstraint *countBottomEdit;
 @end
 
 @implementation FileBrowserVC
@@ -282,13 +284,20 @@ static NSString *shortDate(NSDate *d) {
         [self.countLabel.topAnchor constraintEqualToAnchor:self.table.bottomAnchor],
         [self.countLabel.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.countLabel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.countLabel.bottomAnchor constraintEqualToAnchor:self.editMode ? self.editToolbar.topAnchor : self.view.safeAreaLayoutGuide.bottomAnchor constant:-4],
         [self.countLabel.heightAnchor constraintEqualToConstant:26],
         [self.emptyLabel.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [self.emptyLabel.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
         [self.spinner.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [self.spinner.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
     ]];
+
+    // 🔥 两个可切换的 countLabel 底部约束
+    self.countBottomNormal = [self.countLabel.bottomAnchor
+        constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-4];
+    self.countBottomEdit   = [self.countLabel.bottomAnchor
+        constraintEqualToAnchor:self.editToolbar.topAnchor constant:-4];
+    self.countBottomNormal.active = YES;  // 初始：正常模式
+    self.countBottomEdit.active = NO;
 
     // 应用 filter
     [self applyFilters];
@@ -412,20 +421,14 @@ static NSString *shortDate(NSDate *d) {
     self.editMode = !self.editMode;
     [self.selectedPaths removeAllObjects];
     self.editToolbar.hidden = !self.editMode;
+
+    // 🔥 只切换约束 active，不碰视图层级
+    self.countBottomNormal.active = !self.editMode;
+    self.countBottomEdit.active   = self.editMode;
+
     [self updateLeftButton];
     [self updateCount];
     [self.table reloadData];
-
-    // 调整 countLabel 位置
-    [self.countLabel removeFromSuperview];
-    [self.view addSubview:self.countLabel];
-    [NSLayoutConstraint deactivateConstraints:self.countLabel.constraints];
-    NSLayoutConstraint *bottomAnchor = [self.countLabel.bottomAnchor constraintEqualToAnchor:
-        self.editMode ? self.editToolbar.topAnchor : self.view.safeAreaLayoutGuide.bottomAnchor constant:-4];
-    bottomAnchor.active = YES;
-    [self.countLabel.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor].active = YES;
-    [self.countLabel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor].active = YES;
-    [self.countLabel.heightAnchor constraintEqualToConstant:26].active = YES;
 }
 
 - (void)exportSelected {
