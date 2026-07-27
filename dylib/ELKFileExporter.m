@@ -253,6 +253,7 @@ static NSString *shortDate(NSDate *d) {
 @property (nonatomic, copy)   NSString *previewPath;
 @property (nonatomic, strong) NSLayoutConstraint *countBottomNormal;
 @property (nonatomic, strong) NSLayoutConstraint *countBottomEdit;
+@property (nonatomic, strong) UIScrollView *quickTagsBar;
 @end
 
 @implementation FileBrowserVC
@@ -296,6 +297,11 @@ static NSString *shortDate(NSDate *d) {
         self.search.text = lastSearch;
         self.searchText = lastSearch;
     }
+
+    // 🔍 快捷搜索标签
+    self.quickTagsBar = [[UIScrollView alloc] initWithFrame:(CGRect){{0,0},{self.view.bounds.size.width,30}}];
+    self.quickTagsBar.showsHorizontalScrollIndicator = NO;
+    [self buildQuickTags];
 
     // 分类标签栏
     self.catBar = [[UIScrollView alloc] initWithFrame:(CGRect){{0,0},{self.view.bounds.size.width,38}}];
@@ -350,6 +356,7 @@ static NSString *shortDate(NSDate *d) {
     self.emptyLabel.font = [UIFont systemFontOfSize:16];
 
     [self.view addSubview:self.search];
+    [self.view addSubview:self.quickTagsBar];
     [self.view addSubview:self.catBar];
     [self.view addSubview:self.table];
     [self.view addSubview:self.countLabel];
@@ -358,6 +365,7 @@ static NSString *shortDate(NSDate *d) {
     [self.view addSubview:self.editToolbar];
 
     self.search.translatesAutoresizingMaskIntoConstraints = NO;
+    self.quickTagsBar.translatesAutoresizingMaskIntoConstraints = NO;
     self.catBar.translatesAutoresizingMaskIntoConstraints = NO;
     self.table.translatesAutoresizingMaskIntoConstraints = NO;
     self.countLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -369,7 +377,11 @@ static NSString *shortDate(NSDate *d) {
         [self.search.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
         [self.search.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.search.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.catBar.topAnchor constraintEqualToAnchor:self.search.bottomAnchor],
+        [self.quickTagsBar.topAnchor constraintEqualToAnchor:self.search.bottomAnchor constant:2],
+        [self.quickTagsBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:8],
+        [self.quickTagsBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-8],
+        [self.quickTagsBar.heightAnchor constraintEqualToConstant:30],
+        [self.catBar.topAnchor constraintEqualToAnchor:self.quickTagsBar.bottomAnchor constant:2],
         [self.catBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:8],
         [self.catBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-8],
         [self.catBar.heightAnchor constraintEqualToConstant:38],
@@ -400,6 +412,45 @@ static NSString *shortDate(NSDate *d) {
 
     // 应用 filter
     [self applyFilters];
+}
+
+// ── 快捷搜索标签 ──
+- (void)buildQuickTags {
+    [self.quickTagsBar.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
+    NSArray *history = [[NSUserDefaults standardUserDefaults] arrayForKey:@"meow_search_history"] ?: @[];
+    if (history.count == 0) {
+        self.quickTagsBar.hidden = YES;
+        return;
+    }
+    self.quickTagsBar.hidden = NO;
+    CGFloat x = 0;
+    // 去最近 5 条
+    NSArray *tags = history.count > 5 ? [history subarrayWithRange:NSMakeRange(0, 5)] : history;
+    for (NSString *tag in tags) {
+        if (tag.length == 0) continue;
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        [b setTitle:tag forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:12];
+        b.contentEdgeInsets = (UIEdgeInsets){2,8,2,8};
+        b.layer.cornerRadius = 10;
+        b.layer.borderWidth = 0.5;
+        b.layer.borderColor = [UIColor systemGrayColor].CGColor;
+        [b setTitleColor:[UIColor grayColor] forState:UIControlStateNormal];
+        [b addTarget:self action:@selector(onQuickTag:) forControlEvents:UIControlEventTouchUpInside];
+        [b sizeToFit];
+        b.frame = (CGRect){{x, 2},{b.bounds.size.width, 26}};
+        x += b.bounds.size.width + 6;
+        [self.quickTagsBar addSubview:b];
+    }
+    self.quickTagsBar.contentSize = (CGSize){x + 8, 30};
+}
+
+- (void)onQuickTag:(UIButton *)sender {
+    NSString *tag = [sender titleForState:UIControlStateNormal];
+    self.search.text = tag;
+    self.searchText = tag;
+    [self applyFilters];
+    [self.search resignFirstResponder];
 }
 
 // ── 分类按钮 ──
@@ -461,14 +512,21 @@ static NSString *shortDate(NSDate *d) {
 // ── Search ──
 - (void)searchBar:(UISearchBar *)bar textDidChange:(NSString *)text {
     self.searchText = text;
-    // 保存搜索历史
     [[NSUserDefaults standardUserDefaults] setObject:text forKey:@"meow_search"];
     [self applyFilters];
 }
 
 - (void)searchBarSearchButtonClicked:(UISearchBar *)bar {
     [bar resignFirstResponder];
-}
+    // 保存到搜索历史
+    if (self.searchText.length > 0) {
+        NSMutableArray *h = [[[NSUserDefaults standardUserDefaults] arrayForKey:@"meow_search_history"] mutableCopy] ?: [NSMutableArray array];
+        [h removeObject:self.searchText];
+        [h insertObject:self.searchText atIndex:0];
+        if (h.count > 20) h = [[h subarrayWithRange:NSMakeRange(0, 20)] mutableCopy];
+        [[NSUserDefaults standardUserDefaults] setObject:h forKey:@"meow_search_history"];
+        [self buildQuickTags];
+    }
 
 // ── 下拉刷新 ──
 - (void)onRefresh {
@@ -597,7 +655,8 @@ static NSString *shortDate(NSDate *d) {
     NSString *source = d[@"source"];
     NSDate *date = d[@"date"];
 
-    c.textLabel.text = [NSString stringWithFormat:@"%@  %@", fileIcon(name), name];
+    BOOL exported = [ELKFileExporter isFileExported:d[@"path"]];
+    c.textLabel.text = [NSString stringWithFormat:@"%@  %@%@", exported ? @"✅" : @"", fileIcon(name), name];
     c.textLabel.font = [UIFont systemFontOfSize:15];
     c.textLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
 
@@ -975,7 +1034,62 @@ static NSString *createZipAtPath(NSString *zipPath, NSArray *srcPaths) {
 }
 
 // ============================================================
+//  导出历史（已导出文件 ✅ 标记）
+// ============================================================
+static NSSet *loadExportedSet(void) {
+    NSArray *a = [[NSUserDefaults standardUserDefaults] arrayForKey:@"meow_exported"];
+    return a ? [NSSet setWithArray:a] : [NSSet set];
+}
+static void saveExportedFile(NSString *path) {
+    NSMutableArray *a = [[loadExportedSet() allObjects] mutableCopy];
+    [a addObject:path];
+    if (a.count > 100) a = [[a subarrayWithRange:NSMakeRange(0, 100)] mutableCopy];
+    [[NSUserDefaults standardUserDefaults] setObject:a forKey:@"meow_exported"];
+}
+static BOOL isExported(NSString *path) {
+    return [loadExportedSet() containsObject:path];
+}
+
+// ============================================================
 @implementation ELKFileExporter
+
++ (void)markFileExported:(NSString *)path { saveExportedFile(path); }
+
++ (BOOL)isFileExported:(NSString *)path { return isExported(path); }
+
++ (void)shareLatestFile {
+    // 取 Decript 里最近修改的文件直接导出
+    NSArray *roots = scanRoots();
+    NSString *best = nil;
+    NSDate *bestDate = nil;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *root in roots) {
+        @try {
+            NSDirectoryEnumerator *e = [fm enumeratorAtPath:root];
+            if (!e) continue;
+            NSString *rp;
+            while ((rp = [e nextObject])) {
+                @autoreleasepool {
+                    NSString *fp = [root stringByAppendingPathComponent:rp];
+                    NSDictionary *a = [fm attributesOfItemAtPath:fp error:nil];
+                    if (!a || [a[NSFileType] isEqualToString:NSFileTypeDirectory]) continue;
+                    unsigned long long sz = [a[NSFileSize] unsignedLongLongValue];
+                    if (!shouldIncludeFile(fp, sz)) continue;
+                    NSDate *mod = a[NSFileModificationDate];
+                    if (!best || [mod compare:bestDate] == NSOrderedDescending) {
+                        best = fp; bestDate = mod;
+                    }
+                }
+            }
+        } @catch (...) {}
+    }
+    if (best) {
+        saveExportedFile(best);
+        [self shareFileAtPath:best];
+    } else {
+        [self showAlertWithTitle:@"未找到文件" message:@"Decript 目录中没有可导出的文件。"];
+    }
+}
 
 + (void)preloadFileList {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -1033,6 +1147,9 @@ static NSString *createZipAtPath(NSString *zipPath, NSArray *srcPaths) {
         [self showAlertWithTitle:@"无法导出此文件" message:@"文件为加密格式或不受支持的类型。\n\n提示：请仅从 Decript 目录导出已解密的文件。"];
         return;
     }
+    // 🔥 标记为已导出
+    saveExportedFile(filePath);
+
     NSURL *url = [NSURL fileURLWithPath:filePath];
     UIActivityViewController *s = [[UIActivityViewController alloc]
         initWithActivityItems:@[url] applicationActivities:nil];

@@ -101,6 +101,12 @@ static void hook_pushVC(id self, SEL _cmd, UIViewController *vc, BOOL animated) 
         message:nil
         preferredStyle:UIAlertControllerStyleActionSheet];
 
+    [sheet addAction:[UIAlertAction actionWithTitle:@"📤 导出最新文件"
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
+            [ELKFileExporter preloadFileList];
+            [ELKFileExporter shareLatestFile];
+        }]];
+
     [sheet addAction:[UIAlertAction actionWithTitle:@"📁 文件浏览器"
         style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
             [ELKFileExporter preloadFileList];

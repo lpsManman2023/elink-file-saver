@@ -13,6 +13,9 @@
 + (void)shareFileAtPath:(NSString *)filePath;
 + (void)shareFilesAtPaths:(NSArray *)paths;
 + (void)createAndShareZip:(NSArray *)paths;
++ (void)shareLatestFile;
++ (void)markFileExported:(NSString *)path;
++ (BOOL)isFileExported:(NSString *)path;
 + (void)showAlertWithTitle:(NSString *)title message:(NSString *)message;
 + (void)preloadFileList;
 + (NSUInteger)cachedFileCount;
