@@ -12,6 +12,7 @@
 + (void)presentWatermarkMarker:(UIViewController *)top candidates:(NSArray *)candidates;
 + (void)shareFileAtPath:(NSString *)filePath;
 + (void)shareFilesAtPaths:(NSArray *)paths;
++ (void)createAndShareZip:(NSArray *)paths;
 + (void)showAlertWithTitle:(NSString *)title message:(NSString *)message;
 + (void)preloadFileList;
 + (NSUInteger)cachedFileCount;

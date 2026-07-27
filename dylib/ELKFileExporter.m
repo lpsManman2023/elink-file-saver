@@ -778,7 +778,6 @@ static NSString *createZipAtPath(NSString *zipPath, NSArray *srcPaths) {
 
     NSMutableArray *entries = [NSMutableArray array];
     uint32_t offset = 0;
-    NSFileManager *fm = [NSFileManager defaultManager];
 
     for (NSString *srcPath in srcPaths) {
         NSData *data = [NSData dataWithContentsOfFile:srcPath];
