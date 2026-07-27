@@ -40,7 +40,70 @@ static BOOL isNumericName(NSString *name) {
     return [base rangeOfCharacterFromSet:[[NSCharacterSet decimalDigitCharacterSet] invertedSet]].location == NSNotFound;
 }
 
-// ── 方案4+ 过滤（加固版） ──
+// ── 文件头魔数白名单 ──
+static BOOL hasValidMagic(NSString *filePath) {
+    NSFileHandle *fh = [NSFileHandle fileHandleForReadingAtPath:filePath];
+    if (!fh) return NO;
+    NSData *head = [fh readDataOfLength:4];
+    [fh closeFile];
+    if (head.length < 4) return NO;
+    const uint8_t *b = head.bytes;
+
+    // PK     = XLSX/DOCX/PPTX/ZIP/IPA/APK
+    // %%PDF   = PDF
+    // D0CF11E0 = XLS/DOC (OLE2)
+    // FFD8FF   = JPG
+    // 89504E47 = PNG
+    // 47494638 = GIF
+    // 494433   = MP3 (ID3)
+    // RIFF    = WAV/AVI/WEBP
+    // 000001BA/000001B3 = MPG/MPEG
+    // 1A45DFA3 = WebM/MKV
+    // 52617221 = RAR (Rar!)
+    // 377ABC   = 7z
+    // 424D     = BMP
+    // 66747970 = MP4/M4V (ftyp at offset 4)
+
+    const uint8_t magic[][4] = {
+        {0x50,0x4B,0x03,0x04}, // PK
+        {0x25,0x50,0x44,0x46}, // %PDF
+        {0xD0,0xCF,0x11,0xE0}, // OLE2
+        {0xFF,0xD8,0xFF,0x00}, // JPG (check only first 3 bytes, masked)
+        {0x89,0x50,0x4E,0x47}, // PNG
+        {0x47,0x49,0x46,0x38}, // GIF
+        {0x49,0x44,0x33,0x00}, // ID3 (MP3)
+        {0x52,0x49,0x46,0x46}, // RIFF
+        {0x1A,0x45,0xDF,0xA3}, // WebM
+        {0x52,0x61,0x72,0x21}, // RAR
+        {0x42,0x4D,0x00,0x00}, // BMP (masked)
+    };
+    static const int count = sizeof(magic)/sizeof(magic[0]);
+
+    for (int i = 0; i < count; i++) {
+        if (memcmp(b, magic[i], 4) == 0) return YES;
+    }
+    // JPG: check 3 bytes FFD8FF
+    if (b[0]==0xFF && b[1]==0xD8 && b[2]==0xFF) return YES;
+    // BMP: check 2 bytes 424D
+    if (b[0]==0x42 && b[1]==0x4D) return YES;
+    // MP3 ID3: check 3 bytes
+    if (b[0]==0x49 && b[1]==0x44 && b[2]==0x33) return YES;
+    // 7z: 377ABC
+    if (b[0]==0x37 && b[1]==0x7A && b[2]==0xBC && b[3]==0xAF) return YES;
+
+    // MP4/M4V: check ftyp at offset 4
+    fh = [NSFileHandle fileHandleForReadingAtPath:filePath];
+    if (fh) {
+        NSData *head8 = [fh readDataOfLength:12];
+        [fh closeFile];
+        if (head8.length >= 12) {
+            const uint8_t *b8 = head8.bytes;
+            if (b8[4]=='f' && b8[5]=='t' && b8[6]=='y' && b8[7]=='p') return YES;
+        }
+    }
+
+    return NO;
+}
 static BOOL shouldIncludeFile(NSString *path, unsigned long long size) {
     if (size < 100) return NO;
     NSString *name = [path lastPathComponent];
@@ -91,7 +154,7 @@ static NSArray *scanRoots(void) {
         NSString *pidPath = [profilesDir stringByAppendingPathComponent:pid];
         BOOL isDir = NO;
         if (![fm fileExistsAtPath:pidPath isDirectory:&isDir] || !isDir) continue;
-        for (NSString *sub in @[@"Decript", @"Files"]) {
+        for (NSString *sub in @[@"Decript"]) {
             NSString *p = [pidPath stringByAppendingPathComponent:sub];
             if ([fm fileExistsAtPath:p]) [roots addObject:p];
         }
@@ -957,12 +1020,17 @@ static NSString *createZipAtPath(NSString *zipPath, NSArray *srcPaths) {
 }
 
 + (void)shareFileAtPath:(NSString *)filePath {
-    // 🔥 导出前验证文件存在且有内容
+    // 🔥 导出前验证：文件存在 + 有内容 + 文档签名正确
     NSDictionary *attr = [[NSFileManager defaultManager] attributesOfItemAtPath:filePath error:nil];
     unsigned long long sz = [attr[NSFileSize] unsignedLongLongValue];
     if (!attr || sz < 100) {
-        NSLog(@"[喵喵] ❌ 导出失败: 文件已不存在或为空 — %@", [filePath lastPathComponent]);
-        [self showAlertWithTitle:@"文件不可用" message:@"文件可能已被清理或移动。\n请关闭后重新打开文件浏览器。"];
+        NSLog(@"[喵喵] ❌ 导出失败: 文件不存在 — %@", [filePath lastPathComponent]);
+        [self showAlertWithTitle:@"文件不可用" message:@"文件可能已被清理。\n请关闭后重新打开文件浏览器。"];
+        return;
+    }
+    if (!hasValidMagic(filePath)) {
+        NSLog(@"[喵喵] ❌ 拦截: 文件非文档格式 — %@", [filePath lastPathComponent]);
+        [self showAlertWithTitle:@"无法导出此文件" message:@"文件为加密格式或不受支持的类型。\n\n提示：请仅从 Decript 目录导出已解密的文件。"];
         return;
     }
     NSURL *url = [NSURL fileURLWithPath:filePath];
