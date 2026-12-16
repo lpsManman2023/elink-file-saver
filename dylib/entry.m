@@ -90,7 +90,6 @@ static void tryShowPopup(int attempt) {
 __attribute__((constructor))
 static void ELKFileSaverInit(void) {
     [ELKRuntimeHelper diagLog:@"constructor 执行 v" MY_VERSION];
-    __builtin_trap();  // v27 crash-test: if dylib loads, app crashes at launch
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [ELKRuntimeHelper diagLog:@"主线程初始化 v" MY_VERSION];
