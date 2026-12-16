@@ -130,6 +130,100 @@ static void appendWindowLog(NSString *event) {
     } @catch (...) {}
 }
 
+
+static void appendMZLog(NSString *event) {
+    @try {
+        [ELKRuntimeHelper diagLog:@"MZ %@", event];
+        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+        NSMutableArray *arr = [[ud arrayForKey:@"meow_mz_logs"] mutableCopy];
+        if (!arr) arr = [NSMutableArray array];
+        [arr addObject:event];
+        while (arr.count > 10) [arr removeObjectAtIndex:0];
+        [ud setObject:arr forKey:@"meow_mz_logs"];
+        [ud synchronize];
+    } @catch (...) {}
+}
+
+static void showDiagScreen(NSString *text);
+
+static Class g_mzClass = Nil;
+static void (*g_orig_mzInit)(id, SEL, UIViewController *) = NULL;
+static id hook_mzInit(id self, SEL _cmd, UIViewController *vc) {
+    id ret = g_orig_mzInit(self, _cmd, vc);
+    @try {
+        NSString *cn = vc ? NSStringFromClass([vc class]) : @"nil";
+        NSString *log = [NSString stringWithFormat:@"MZ init VC=%@", cn];
+        NSMutableArray<NSString *> *texts = [NSMutableArray array];
+        @try {
+            if (vc) collectTextsDetailed(vc.view, texts, 0);
+        } @catch (...) {}
+        NSString *joined = [texts componentsJoinedByString:@" | "];
+        if (joined.length) {
+            log = [log stringByAppendingFormat:@" texts=[%@]", joined.length > 1200 ? [joined substringToIndex:1200] : joined];
+        }
+        NSString *full = [NSString stringWithFormat:@"%@\n%@", log, filteredStack()];
+        appendMZLog(full);
+        if (isSuspiciousText(joined) || isSuspiciousText(cn)) {
+            saveDiag(full);
+        }
+    } @catch (...) {}
+    return ret;
+}
+
+static void (*g_orig_mzPresent)(id, SEL, BOOL, id) = NULL;
+static void hook_mzPresent(id self, SEL _cmd, BOOL animated, id completion) {
+    g_orig_mzPresent(self, _cmd, animated, completion);
+    @try {
+        id pvc = nil;
+        @try { pvc = [self valueForKey:@"presentingFSViewController"]; } @catch (...) {}
+        if (!pvc) { @try { pvc = [self valueForKey:@"presentedFSViewController"]; } @catch (...) {} }
+        NSString *cn = pvc ? NSStringFromClass([pvc class]) : @"nil";
+        NSMutableArray<NSString *> *texts = [NSMutableArray array];
+        @try {
+            if ([pvc isKindOfClass:[UIViewController class]]) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    NSMutableArray<NSString *> *t2 = [NSMutableArray array];
+                    @try { collectTextsDetailed(((UIViewController *)pvc).view, t2, 0); } @catch (...) {}
+                    NSString *j2 = [t2 componentsJoinedByString:@" | "];
+                    NSString *f2 = [NSString stringWithFormat:@"MZ present(after) contentVC=%@ texts=[%@]", cn, j2];
+                    appendMZLog(f2);
+                });
+                collectTextsDetailed(((UIViewController *)pvc).view, texts, 0);
+            }
+        } @catch (...) {}
+        NSString *joined = [texts componentsJoinedByString:@" | "];
+        NSString *log = [NSString stringWithFormat:@"MZ present contentVC=%@ texts=[%@]", cn,
+                         joined.length > 1200 ? [joined substringToIndex:1200] : joined];
+        NSString *full = [NSString stringWithFormat:@"%@\n%@", log, filteredStack()];
+        appendMZLog(full);
+        if (isSuspiciousText(joined) || isSuspiciousText(cn)) {
+            saveDiag(full);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ showDiagScreen(full); });
+        }
+    } @catch (...) {}
+}
+
+static void installMZHooks(void) {
+    if (g_mzClass) return;
+    @try {
+        g_mzClass = NSClassFromString(@"MZFormSheetController");
+        if (!g_mzClass) return;
+        Method mi = class_getInstanceMethod(g_mzClass, @selector(initWithViewController:));
+        if (mi) {
+            g_orig_mzInit = (void *)method_getImplementation(mi);
+            method_setImplementation(mi, (IMP)hook_mzInit);
+        }
+        Method mp = class_getInstanceMethod(g_mzClass, NSSelectorFromString(@"presentAnimated:completionHandler:"));
+        if (mp) {
+            g_orig_mzPresent = (void *)method_getImplementation(mp);
+            method_setImplementation(mp, (IMP)hook_mzPresent);
+        }
+        [ELKRuntimeHelper diagLog:@"MZ hooks installed init=%p present=%p", (void *)g_orig_mzInit, (void *)g_orig_mzPresent];
+    } @catch (...) {}
+}
+
 static void (*g_orig_makeKeyAndVisible)(id, SEL) = NULL;
 static void (*g_orig_setRootVC)(id, SEL, UIViewController *) = NULL;
 
@@ -180,6 +274,14 @@ static void scanForAlert(int tick) {
                     NSUInteger start = logs.count > 5 ? logs.count - 5 : 0;
                     for (NSUInteger i = start; i < logs.count; i++) {
                         [cap appendFormat:@"---\n%@\n", logs[i]];
+                    }
+                }
+                NSArray *mzlogs = [[NSUserDefaults standardUserDefaults] arrayForKey:@"meow_mz_logs"];
+                if (mzlogs.count) {
+                    [cap appendString:@"\nRecent MZFormSheet events:\n"];
+                    NSUInteger start = mzlogs.count > 8 ? mzlogs.count - 8 : 0;
+                    for (NSUInteger i = start; i < mzlogs.count; i++) {
+                        [cap appendFormat:@"===\n%@\n", mzlogs[i]];
                     }
                 }
                 saveDiag(cap);
@@ -381,6 +483,7 @@ __attribute__((constructor))
 static void ELKFileSaverInit(void) {
     [ELKRuntimeHelper diagLog:@"constructor 执行 v" MY_VERSION];
     installAlertHooks();
+    installMZHooks();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [ELKRuntimeHelper diagLog:@"主线程初始化 v" MY_VERSION];
@@ -389,6 +492,7 @@ static void ELKFileSaverInit(void) {
             [haptic prepare];
             [haptic notificationOccurred:UINotificationFeedbackTypeSuccess];
         } @catch (...) {}
+        installMZHooks();
         [ELKMenuHook install];
 
         // 后台预加载文件列表（更新按钮角标）
