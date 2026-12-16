@@ -4,6 +4,10 @@
 //
 #import "ELKRuntimeHelper.h"
 
+static UIWindow *g_overlayWindow = nil;
+static UIViewController *g_overlayVC = nil;
+static UIWindow *g_prevKeyWindow = nil;
+
 @implementation ELKRuntimeHelper
 
 + (void)swizzleInstanceMethod:(SEL)original
@@ -92,6 +96,52 @@
         }
     } @catch (...) {}
     return result;
+}
+
++ (UIViewController *)overlayPresenter {
+    @try {
+        if (g_overlayWindow && g_overlayVC) {
+            g_overlayWindow.hidden = NO;
+            [g_overlayWindow makeKeyAndVisible];
+            return g_overlayVC;
+        }
+        for (UIWindow *w in [self allWindows]) {
+            if (w.isKeyWindow) { g_prevKeyWindow = w; break; }
+        }
+        UIWindow *win = nil;
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) {
+                win = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+                break;
+            }
+        }
+        if (!win) win = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+        win.windowLevel = UIWindowLevelAlert + 1;
+        win.backgroundColor = [UIColor clearColor];
+        UIViewController *vc = [[UIViewController alloc] init];
+        vc.view.backgroundColor = [UIColor clearColor];
+        win.rootViewController = vc;
+        win.hidden = NO;
+        [win makeKeyAndVisible];
+        g_overlayWindow = win;
+        g_overlayVC = vc;
+        return vc;
+    } @catch (...) {
+        return nil;
+    }
+}
+
++ (void)dismissOverlayWindow {
+    @try {
+        if (g_overlayWindow) {
+            g_overlayWindow.hidden = YES;
+            g_overlayWindow.rootViewController = nil;
+            [g_prevKeyWindow makeKeyWindow];
+            g_overlayWindow = nil;
+            g_overlayVC = nil;
+            g_prevKeyWindow = nil;
+        }
+    } @catch (...) {}
 }
 
 + (void)diagLog:(NSString *)format, ... {

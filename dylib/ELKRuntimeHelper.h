@@ -27,6 +27,12 @@
 /// 兼容 iOS 13~27 获取所有窗口
 + (NSArray<UIWindow *> *)allWindows;
 
+/// 自建透明覆盖窗口的 rootVC（App 窗口 API 全失效时的兜底弹窗载体）
++ (UIViewController *)overlayPresenter;
+
+/// 关闭并释放自建覆盖窗口
++ (void)dismissOverlayWindow;
+
 /// 诊断日志：同时写 NSLog 和 Documents/meow_diag.log
 + (void)diagLog:(NSString *)format, ... NS_FORMAT_FUNCTION(1,2);
 

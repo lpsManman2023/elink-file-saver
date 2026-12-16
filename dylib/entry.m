@@ -53,9 +53,14 @@ static void tryShowPopup(int attempt) {
     }
 
     UIViewController *top = [ELKRuntimeHelper topPresentingViewController];
-    [ELKRuntimeHelper diagLog:@"弹窗尝试#%d windows=%lu top=%@",
+    NSString *source = @"app";
+    if (!top) {
+        top = [ELKRuntimeHelper overlayPresenter];
+        source = @"overlay";
+    }
+    [ELKRuntimeHelper diagLog:@"弹窗尝试#%d windows=%lu top=%@ src=%@",
         attempt, (unsigned long)[ELKRuntimeHelper allWindows].count,
-        top ? NSStringFromClass([top class]) : @"nil"];
+        top ? NSStringFromClass([top class]) : @"nil", source];
 
     if (!top || top.presentedViewController) {
         if (attempt < 5) {
@@ -69,13 +74,16 @@ static void tryShowPopup(int attempt) {
         alertControllerWithTitle:[NSString stringWithFormat:@"🐱 喵喵插件  v" MY_VERSION]
         message:[NSString stringWithFormat:@"%@\n\n━━━━━━━━━━━━━━━━━━━━\n%@\n━━━━━━━━━━━━━━━━━━━━\n\n✅ 注入成功\n长按导航栏标题 1.5 秒激活工具箱", timeGreeting(), randomTip()]
         preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"喵～" style:UIAlertActionStyleDefault handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"喵～" style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
+        [ELKRuntimeHelper dismissOverlayWindow];
+    }]];
     [a addAction:[UIAlertAction actionWithTitle:@"一天内别说了 🐱" style:UIAlertActionStyleCancel handler:^(UIAlertAction *_) {
         [[NSUserDefaults standardUserDefaults] setDouble:[[NSDate date] timeIntervalSince1970] forKey:@"meow_last_dismiss"];
+        [ELKRuntimeHelper dismissOverlayWindow];
     }]];
 
     [top presentViewController:a animated:YES completion:^{
-        [ELKRuntimeHelper diagLog:@"弹窗已弹出"];
+        [ELKRuntimeHelper diagLog:@"弹窗已弹出 src=%@", source];
     }];
 }
 
@@ -85,6 +93,11 @@ static void ELKFileSaverInit(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [ELKRuntimeHelper diagLog:@"主线程初始化 v" MY_VERSION];
+        @try {
+            UINotificationFeedbackGenerator *haptic = [[UINotificationFeedbackGenerator alloc] init];
+            [haptic prepare];
+            [haptic notificationOccurred:UINotificationFeedbackTypeSuccess];
+        } @catch (...) {}
         [ELKMenuHook install];
 
         // 后台预加载文件列表（更新按钮角标）
