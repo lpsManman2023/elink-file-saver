@@ -33,6 +33,9 @@
 /// 关闭并释放自建覆盖窗口
 + (void)dismissOverlayWindow;
 
+/// 判断是否是我们自建的覆盖窗口
++ (BOOL)isOverlayWindow:(UIWindow *)w;
+
 /// 诊断日志：同时写 NSLog 和 Documents/meow_diag.log
 + (void)diagLog:(NSString *)format, ... NS_FORMAT_FUNCTION(1,2);
 

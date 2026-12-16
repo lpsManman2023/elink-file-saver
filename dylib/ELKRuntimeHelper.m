@@ -131,6 +131,10 @@ static UIWindow *g_prevKeyWindow = nil;
     }
 }
 
++ (BOOL)isOverlayWindow:(UIWindow *)w {
+    return (g_overlayWindow != nil && w == g_overlayWindow);
+}
+
 + (void)dismissOverlayWindow {
     @try {
         if (g_overlayWindow) {

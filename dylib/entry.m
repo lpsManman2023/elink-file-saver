@@ -94,6 +94,103 @@ static void collectTexts(UIView *v, NSMutableArray<NSString *> *out, NSUInteger 
     for (UIView *sub in v.subviews) collectTexts(sub, out, depth + 1);
 }
 
+
+static void collectTextsDetailed(UIView *v, NSMutableArray<NSString *> *out, NSUInteger depth) {
+    if (!v || depth > 10 || out.count >= 80) return;
+    NSString *t = nil;
+    if ([v isKindOfClass:[UILabel class]]) t = ((UILabel *)v).text;
+    else if ([v isKindOfClass:[UITextView class]]) t = ((UITextView *)v).text;
+    else if ([v isKindOfClass:[UIButton class]]) t = [((UIButton *)v) titleForState:UIControlStateNormal];
+    else if ([v isKindOfClass:[UITextField class]]) t = ((UITextField *)v).text;
+    if (t.length) {
+        NSMutableArray<NSString *> *chain = [NSMutableArray array];
+        UIView *p = v;
+        for (int d = 0; p && d < 7; d++) {
+            [chain addObject:NSStringFromClass([p class])];
+            p = p.superview;
+        }
+        NSString *tt = t.length > 160 ? [t substringToIndex:160] : t;
+        [out addObject:[NSString stringWithFormat:@"%@ [%@] \"%@\"", NSStringFromClass([v class]), [chain componentsJoinedByString:@"<-"], tt]];
+    }
+    for (UIView *sub in v.subviews) collectTextsDetailed(sub, out, depth + 1);
+}
+
+static void appendWindowLog(NSString *event) {
+    @try {
+        NSString *stack = filteredStack();
+        NSString *entry = [NSString stringWithFormat:@"%@\n%@", event, stack];
+        [ELKRuntimeHelper diagLog:@"WIN %@", entry];
+        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+        NSMutableArray *arr = [[ud arrayForKey:@"meow_window_logs"] mutableCopy];
+        if (!arr) arr = [NSMutableArray array];
+        [arr addObject:entry];
+        while (arr.count > 8) [arr removeObjectAtIndex:0];
+        [ud setObject:arr forKey:@"meow_window_logs"];
+        [ud synchronize];
+    } @catch (...) {}
+}
+
+static void (*g_orig_makeKeyAndVisible)(id, SEL) = NULL;
+static void (*g_orig_setRootVC)(id, SEL, UIViewController *) = NULL;
+
+static void hook_makeKeyAndVisible(id self, SEL _cmd) {
+    @try {
+        UIWindow *w = (UIWindow *)self;
+        NSString *rc = w.rootViewController ? NSStringFromClass([w.rootViewController class]) : @"nil";
+        if (![rc containsString:@"ELK"] && ![ELKRuntimeHelper isOverlayWindow:w]) {
+            appendWindowLog([NSString stringWithFormat:@"makeKeyAndVisible win=%@ level=%.0f rootVC=%@",
+                             NSStringFromClass([w class]), w.windowLevel, rc]);
+        }
+    } @catch (...) {}
+    g_orig_makeKeyAndVisible(self, _cmd);
+}
+
+static void hook_setRootVC(id self, SEL _cmd, UIViewController *vc) {
+    @try {
+        UIWindow *w = (UIWindow *)self;
+        NSString *rc = vc ? NSStringFromClass([vc class]) : @"nil";
+        if (![rc containsString:@"ELK"] && ![ELKRuntimeHelper isOverlayWindow:w]) {
+            appendWindowLog([NSString stringWithFormat:@"setRootVC win=%@ level=%.0f vc=%@",
+                             NSStringFromClass([w class]), w.windowLevel, rc]);
+        }
+    } @catch (...) {}
+    g_orig_setRootVC(self, _cmd, vc);
+}
+
+static void scanForAlert(int tick) {
+    if (tick > 120) return;
+    @try {
+        NSArray<UIWindow *> *wins = [ELKRuntimeHelper allWindows];
+        for (UIWindow *w in wins) {
+            if ([ELKRuntimeHelper isOverlayWindow:w]) continue;
+            NSString *rc = w.rootViewController ? NSStringFromClass([w.rootViewController class]) : @"nil";
+            if ([rc containsString:@"ELKDiag"]) continue;
+            NSMutableArray<NSString *> *texts = [NSMutableArray array];
+            collectTextsDetailed(w, texts, 0);
+            if (texts.count == 0) continue;
+            NSString *joined = [texts componentsJoinedByString:@" | "];
+            if ([joined containsString:@"喵喵插件"] || [joined containsString:@"上次异常诊断"]) continue;
+            if (isSuspiciousText(joined)) {
+                NSMutableString *cap = [NSMutableString string];
+                [cap appendFormat:@"SCAN tick=%d windows=%lu\nWindow=%@ level=%.0f rootVC=%@\nTexts:\n%@\n",
+                    tick, (unsigned long)wins.count, NSStringFromClass([w class]), w.windowLevel, rc, joined];
+                NSArray *logs = [[NSUserDefaults standardUserDefaults] arrayForKey:@"meow_window_logs"];
+                if (logs.count) {
+                    [cap appendString:@"\nRecent window events:\n"];
+                    NSUInteger start = logs.count > 5 ? logs.count - 5 : 0;
+                    for (NSUInteger i = start; i < logs.count; i++) {
+                        [cap appendFormat:@"---\n%@\n", logs[i]];
+                    }
+                }
+                saveDiag(cap);
+                return;
+            }
+        }
+    } @catch (...) {}
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ scanForAlert(tick + 1); });
+}
+
 static UIAlertController *(*g_orig_alertController)(id, SEL, NSString *, NSString *, UIAlertControllerStyle) = NULL;
 static void (*g_orig_presentVC)(id, SEL, UIViewController *, BOOL, void (^)(void)) = NULL;
 static BOOL g_alertHooksInstalled = NO;
@@ -164,6 +261,20 @@ static void installAlertHooks(void) {
             method_setImplementation(pm, (IMP)hook_presentVC);
         }
     } @catch (...) {}
+    @try {
+        Method mk = class_getInstanceMethod([UIWindow class], @selector(makeKeyAndVisible));
+        if (mk) {
+            g_orig_makeKeyAndVisible = (void *)method_getImplementation(mk);
+            method_setImplementation(mk, (IMP)hook_makeKeyAndVisible);
+        }
+    } @catch (...) {}
+    @try {
+        Method sr = class_getInstanceMethod([UIWindow class], @selector(setRootViewController:));
+        if (sr) {
+            g_orig_setRootVC = (void *)method_getImplementation(sr);
+            method_setImplementation(sr, (IMP)hook_setRootVC);
+        }
+    } @catch (...) {}
 }
 
 @interface ELKDiagViewController : UIViewController
@@ -194,6 +305,19 @@ static void installAlertHooks(void) {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 @end
+
+static void showDiagScreen(NSString *text) {
+    @try {
+        UIViewController *host = [ELKRuntimeHelper overlayPresenter];
+        if (!host) return;
+        ELKDiagViewController *d = [[ELKDiagViewController alloc] init];
+        d.logText = text;
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:d];
+        nav.modalPresentationStyle = UIModalPresentationFullScreen;
+        nav.navigationBar.barStyle = UIBarStyleBlack;
+        [host presentViewController:nav animated:YES completion:nil];
+    } @catch (...) {}
+}
 
 static void tryShowPopup(int attempt) {
     // ── 一天内静音检测 ──
@@ -270,9 +394,18 @@ static void ELKFileSaverInit(void) {
         // 后台预加载文件列表（更新按钮角标）
         [ELKFileExporter preloadFileList];
 
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            tryShowPopup(1);
-        });
+        scanForAlert(0);
+        NSString *lastDiag = [[NSUserDefaults standardUserDefaults] stringForKey:@"meow_last_alert_diag"];
+        if (lastDiag.length > 0) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                showDiagScreen(lastDiag);
+            });
+        } else {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                tryShowPopup(1);
+            });
+        }
     });
 }
