@@ -44,6 +44,157 @@ static NSString *timeGreeting(void) {
     return @"夜深了喵～ 🌙";
 }
 
+// ── 异常弹窗诊断 ──
+#pragma mark - Diagnostic
+
+static NSString *filteredStack(void) {
+    NSArray<NSString *> *stack = [NSThread callStackSymbols];
+    NSMutableArray<NSString *> *keep = [NSMutableArray array];
+    for (NSString *line in stack) {
+        if ([line containsString:@"ELKFileSaver"]) continue;
+        [keep addObject:line];
+        if (keep.count >= 12) break;
+    }
+    return [keep componentsJoinedByString:@"\n"];
+}
+
+static void saveDiag(NSString *cap) {
+    @try {
+        [[NSUserDefaults standardUserDefaults] setObject:cap forKey:@"meow_last_alert_diag"];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+        [ELKRuntimeHelper diagLog:@"DIAG %@", cap];
+    } @catch (...) {}
+}
+
+static BOOL isSuspiciousText(NSString *text) {
+    if (text.length == 0) return NO;
+    NSArray<NSString *> *keys = @[@"不合法", @"非法", @"客户端", @"安全", @"校验", @"异常", @"风险",
+                                  @"版本", @"封", @"禁用", @"验证", @"未授权", @"拒绝"];
+    for (NSString *k in keys) {
+        if ([text containsString:k]) return YES;
+    }
+    return NO;
+}
+
+static void collectTexts(UIView *v, NSMutableArray<NSString *> *out, NSUInteger depth) {
+    if (!v || depth > 7 || out.count >= 40) return;
+    if ([v isKindOfClass:[UILabel class]]) {
+        NSString *t = ((UILabel *)v).text;
+        if (t.length) [out addObject:t];
+    } else if ([v isKindOfClass:[UITextView class]]) {
+        NSString *t = ((UITextView *)v).text;
+        if (t.length) [out addObject:t];
+    } else if ([v isKindOfClass:[UIButton class]]) {
+        NSString *t = [((UIButton *)v) titleForState:UIControlStateNormal];
+        if (t.length) [out addObject:t];
+    } else if ([v isKindOfClass:[UITextField class]]) {
+        NSString *t = ((UITextField *)v).text;
+        if (t.length) [out addObject:t];
+    }
+    for (UIView *sub in v.subviews) collectTexts(sub, out, depth + 1);
+}
+
+static UIAlertController *(*g_orig_alertController)(id, SEL, NSString *, NSString *, UIAlertControllerStyle) = NULL;
+static void (*g_orig_presentVC)(id, SEL, UIViewController *, BOOL, void (^)(void)) = NULL;
+static BOOL g_alertHooksInstalled = NO;
+
+static UIAlertController *hook_alert(id self, SEL _cmd, NSString *title, NSString *message, UIAlertControllerStyle style) {
+    @try {
+        BOOL ours = (title.length && [title containsString:@"喵喵插件"]);
+        if (!ours) {
+            NSString *all = [NSString stringWithFormat:@"%@ %@", title ?: @"", message ?: @""];
+            NSString *stack = filteredStack();
+            NSString *cap = [NSString stringWithFormat:@"UIAlert title=[%@] message=[%@]\n%@", title ?: @"", message ?: @"", stack];
+            if (isSuspiciousText(all)) {
+                saveDiag(cap);
+                NSString *extra = [NSString stringWithFormat:@"\n\n[诊断 v" MY_VERSION @"]\n%@", stack];
+                message = message.length ? [message stringByAppendingString:extra] : extra;
+            } else {
+                [ELKRuntimeHelper diagLog:@"%@", cap];
+            }
+        }
+    } @catch (...) {}
+    return g_orig_alertController(self, _cmd, title, message, style);
+}
+
+static void hook_presentVC(id self, SEL _cmd, UIViewController *vc, BOOL animated, void (^completion)(void)) {
+    @try {
+        NSString *cn = vc ? NSStringFromClass([vc class]) : @"nil";
+        if (vc && ![cn containsString:@"UIAlertController"] && ![cn containsString:@"ELKDiag"] && ![cn containsString:@"ELKFile"]) {
+            NSString *stack = filteredStack();
+            [ELKRuntimeHelper diagLog:@"present VC=%@\n%@", cn, stack];
+            __weak UIViewController *weakVC = vc;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                UIViewController *svc = weakVC;
+                if (!svc) return;
+                @try {
+                    NSMutableArray<NSString *> *texts = [NSMutableArray array];
+                    collectTexts(svc.view, texts, 0);
+                    if (texts.count) {
+                        NSString *joined = [texts componentsJoinedByString:@" | "];
+                        if (joined.length > 800) joined = [joined substringToIndex:800];
+                        NSString *cap = [NSString stringWithFormat:@"present %@ texts=[%@]\n%@", cn, joined, stack];
+                        if (isSuspiciousText(joined)) saveDiag(cap);
+                        else [ELKRuntimeHelper diagLog:@"%@", cap];
+                    }
+                } @catch (...) {}
+            });
+        }
+    } @catch (...) {}
+    g_orig_presentVC(self, _cmd, vc, animated, completion);
+}
+
+static void installAlertHooks(void) {
+    if (g_alertHooksInstalled) return;
+    g_alertHooksInstalled = YES;
+    @try {
+        Method m = class_getClassMethod([UIAlertController class],
+                                        @selector(alertControllerWithTitle:message:preferredStyle:));
+        if (m) {
+            g_orig_alertController = (void *)method_getImplementation(m);
+            method_setImplementation(m, (IMP)hook_alert);
+        }
+    } @catch (...) {}
+    @try {
+        Method pm = class_getInstanceMethod([UIViewController class],
+                                            @selector(presentViewController:animated:completion:));
+        if (pm) {
+            g_orig_presentVC = (void *)method_getImplementation(pm);
+            method_setImplementation(pm, (IMP)hook_presentVC);
+        }
+    } @catch (...) {}
+}
+
+@interface ELKDiagViewController : UIViewController
+@property (nonatomic, copy) NSString *logText;
+@end
+@implementation ELKDiagViewController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor systemBackgroundColor];
+    self.title = @"上次异常诊断";
+    UITextView *tv = [[UITextView alloc] initWithFrame:CGRectZero];
+    tv.translatesAutoresizingMaskIntoConstraints = NO;
+    tv.editable = NO;
+    tv.selectable = YES;
+    tv.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
+    tv.text = self.logText.length ? self.logText : @"无记录";
+    [self.view addSubview:tv];
+    [NSLayoutConstraint activateConstraints:@[
+        [tv.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [tv.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [tv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [tv.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+    ]];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+        initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeAction)];
+}
+- (void)closeAction {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+@end
+
 static void tryShowPopup(int attempt) {
     // ── 一天内静音检测 ──
     NSTimeInterval last = [[NSUserDefaults standardUserDefaults] doubleForKey:@"meow_last_dismiss"];
@@ -82,6 +233,21 @@ static void tryShowPopup(int attempt) {
         [ELKRuntimeHelper dismissOverlayWindow];
     }]];
 
+    NSString *lastDiag = [[NSUserDefaults standardUserDefaults] stringForKey:@"meow_last_alert_diag"];
+    if (lastDiag.length > 0) {
+        [a addAction:[UIAlertAction actionWithTitle:@"🩺 上次异常诊断" style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
+            @try {
+                UIViewController *host = [ELKRuntimeHelper overlayPresenter];
+                if (!host) return;
+                ELKDiagViewController *d = [[ELKDiagViewController alloc] init];
+                d.logText = lastDiag;
+                UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:d];
+                nav.modalPresentationStyle = UIModalPresentationFullScreen;
+                [host presentViewController:nav animated:YES completion:nil];
+            } @catch (...) {}
+        }]];
+    }
+
     [top presentViewController:a animated:YES completion:^{
         [ELKRuntimeHelper diagLog:@"弹窗已弹出 src=%@", source];
     }];
@@ -90,6 +256,7 @@ static void tryShowPopup(int attempt) {
 __attribute__((constructor))
 static void ELKFileSaverInit(void) {
     [ELKRuntimeHelper diagLog:@"constructor 执行 v" MY_VERSION];
+    installAlertHooks();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [ELKRuntimeHelper diagLog:@"主线程初始化 v" MY_VERSION];
