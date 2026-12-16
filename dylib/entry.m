@@ -174,7 +174,7 @@ static void installAlertHooks(void) {
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor systemBackgroundColor];
     self.title = @"上次异常诊断";
-    UITextView *tv = [[UITextView alloc] initWithFrame:CGRectZero];
+    UITextView *tv = [[UITextView alloc] initWithFrame:CGRectMake(0, 0, 0, 0)];
     tv.translatesAutoresizingMaskIntoConstraints = NO;
     tv.editable = NO;
     tv.selectable = YES;
