@@ -4,6 +4,7 @@
 //
 #import "ELKMenuHook.h"
 #import "ELKFileExporter.h"
+#import "ELKRuntimeHelper.h"
 #import <objc/runtime.h>
 
 static void (*orig_pushVC)(id, SEL, UIViewController *, BOOL);
@@ -57,11 +58,17 @@ static void hideByClassName(UIView *root, NSArray *names, NSMutableSet *marked) 
 }
 
 // ── Hook pushVC ──
+static int g_pushLogCount = 0;
+
 static void hook_pushVC(id self, SEL _cmd, UIViewController *vc, BOOL animated) {
     orig_pushVC(self, _cmd, vc, animated);
     @try {
         NSString *cn = NSStringFromClass([vc class]);
         if (![cn hasPrefix:@"WWK"]) return;
+        if (g_pushLogCount < 10) {
+            g_pushLogCount++;
+            [ELKRuntimeHelper diagLog:@"pushVC WWK: %@ (nav=%@)", cn, vc.navigationController ? @"yes" : @"nil"];
+        }
 
         // 加水印隐藏
         if ([[NSUserDefaults standardUserDefaults] boolForKey:@"meow_watermark_hidden"]) {
@@ -94,6 +101,7 @@ static void hook_pushVC(id self, SEL _cmd, UIViewController *vc, BOOL animated) 
     if (p.x < left || p.x > right) return;
 
     NSLog(@"[喵喵] 🔔 隐藏菜单触发");
+    [ELKRuntimeHelper diagLog:@"长按菜单触发 navBar=%@", navBar ? @"yes" : @"nil"];
 
     BOOL wmOn = [[NSUserDefaults standardUserDefaults] boolForKey:@"meow_watermark_hidden"];
     UIAlertController *sheet = [UIAlertController
@@ -125,12 +133,7 @@ static void hook_pushVC(id self, SEL _cmd, UIViewController *vc, BOOL animated) 
         style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
-                UIViewController *top = nil;
-                for (UIWindow *w in [UIApplication sharedApplication].windows) {
-                    UIViewController *r = w.rootViewController;
-                    while (r.presentedViewController) r = r.presentedViewController;
-                    if (r) { top = r; break; }
-                }
+                UIViewController *top = [ELKRuntimeHelper topPresentingViewController];
                 NSArray *candidates = [ELKMenuHook scanCandidateWatermarkViews];
                 // WatermarkCandidateVC is in ELKFileExporter.m - use presentSettings+special flow
                 [ELKFileExporter presentWatermarkMarker:top candidates:candidates];
@@ -144,12 +147,10 @@ static void hook_pushVC(id self, SEL _cmd, UIViewController *vc, BOOL animated) 
         sheet.popoverPresentationController.sourceView = navBar;
         sheet.popoverPresentationController.sourceRect = (CGRect){{navBar.bounds.size.width/2, navBar.bounds.size.height}, {0,0}};
     }
-    UIViewController *top = nil;
-    for (UIWindow *w in [UIApplication sharedApplication].windows) {
-        UIViewController *r = w.rootViewController;
-        while (r.presentedViewController) r = r.presentedViewController;
-        if (r) { top = r; break; }
-    }
+    UIViewController *top = [ELKRuntimeHelper topPresentingViewController];
+    [ELKRuntimeHelper diagLog:@"菜单展示 windows=%lu top=%@",
+        (unsigned long)[ELKRuntimeHelper allWindows].count,
+        top ? NSStringFromClass([top class]) : @"nil"];
     if (top) [top presentViewController:sheet animated:YES completion:nil];
 }
 
@@ -166,6 +167,7 @@ static ELKNavGestureHandler *g_gestureHandler = nil;
 + (void)install {
     @try {
         NSLog(@"[喵喵] 🚀 install v22");
+        [ELKRuntimeHelper diagLog:@"MenuHook install"];
         g_markedViews = [NSMutableSet set];
         g_gestureHandler = [[ELKNavGestureHandler alloc] init];
 
@@ -203,6 +205,7 @@ static ELKNavGestureHandler *g_gestureHandler = nil;
     lp.delegate = g_gestureHandler;
     [bar addGestureRecognizer:lp];
     NSLog(@"[喵喵] ✅ 隐藏菜单已就绪 (长按标题1.5秒)");
+    [ELKRuntimeHelper diagLog:@"手势已安装: %@", NSStringFromClass([vc class])];
 }
 
 // ── 水印控制 ──
@@ -210,14 +213,14 @@ static ELKNavGestureHandler *g_gestureHandler = nil;
     if (![[NSUserDefaults standardUserDefaults] boolForKey:@"meow_watermark_hidden"]) return;
     NSArray *names = loadWatermarkClasses();
     [g_markedViews removeAllObjects];
-    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+    for (UIWindow *w in [ELKRuntimeHelper allWindows]) {
         hideByClassName(w, names, g_markedViews);
     }
     NSLog(@"[喵喵] 🔒 %lu 个水印", (unsigned long)g_markedViews.count);
 }
 
 + (void)hideWatermarksByClassName:(NSString *)className {
-    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+    for (UIWindow *w in [ELKRuntimeHelper allWindows]) {
         hideByClassName(w, @[className], g_markedViews);
     }
 }
@@ -234,7 +237,7 @@ static ELKNavGestureHandler *g_gestureHandler = nil;
 + (NSArray *)scanCandidateWatermarkViews {
     NSMutableArray *out = [NSMutableArray array];
     NSMutableSet *seen = [NSMutableSet set];
-    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+    for (UIWindow *w in [ELKRuntimeHelper allWindows]) {
         [self collectFrom:w win:w out:out seen:seen];
     }
     [out sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {

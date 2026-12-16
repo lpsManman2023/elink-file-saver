@@ -21,6 +21,15 @@
 /// 获取当前最顶层的 ViewController
 + (UIViewController *)topViewController;
 
+/// 获取当前用于展示的顶层 ViewController（系统版本兼容）
++ (UIViewController *)topPresentingViewController;
+
+/// 兼容 iOS 13~27 获取所有窗口
++ (NSArray<UIWindow *> *)allWindows;
+
+/// 诊断日志：同时写 NSLog 和 Documents/meow_diag.log
++ (void)diagLog:(NSString *)format, ... NS_FORMAT_FUNCTION(1,2);
+
 /// 在主线程延迟执行 block
 + (void)runAfterDelay:(NSTimeInterval)delay block:(void (^)(void))block;
 

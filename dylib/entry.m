@@ -4,6 +4,7 @@
 //
 #import "ELKMenuHook.h"
 #import "ELKFileExporter.h"
+#import "ELKRuntimeHelper.h"
 #import <UIKit/UIKit.h>
 
 // ── 随机温馨提示（20条） ──
@@ -43,11 +44,47 @@ static NSString *timeGreeting(void) {
     return @"夜深了喵～ 🌙";
 }
 
+static void tryShowPopup(int attempt) {
+    // ── 一天内静音检测 ──
+    NSTimeInterval last = [[NSUserDefaults standardUserDefaults] doubleForKey:@"meow_last_dismiss"];
+    if ([[NSDate date] timeIntervalSince1970] - last < 86400) {
+        [ELKRuntimeHelper diagLog:@"弹窗跳过: 24h静音中"];
+        return;
+    }
+
+    UIViewController *top = [ELKRuntimeHelper topPresentingViewController];
+    [ELKRuntimeHelper diagLog:@"弹窗尝试#%d windows=%lu top=%@",
+        attempt, (unsigned long)[ELKRuntimeHelper allWindows].count,
+        top ? NSStringFromClass([top class]) : @"nil"];
+
+    if (!top || top.presentedViewController) {
+        if (attempt < 5) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ tryShowPopup(attempt + 1); });
+        }
+        return;
+    }
+
+    UIAlertController *a = [UIAlertController
+        alertControllerWithTitle:[NSString stringWithFormat:@"🐱 喵喵插件  v" MY_VERSION]
+        message:[NSString stringWithFormat:@"%@\n\n━━━━━━━━━━━━━━━━━━━━\n%@\n━━━━━━━━━━━━━━━━━━━━\n\n✅ 注入成功\n长按导航栏标题 1.5 秒激活工具箱", timeGreeting(), randomTip()]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"喵～" style:UIAlertActionStyleDefault handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"一天内别说了 🐱" style:UIAlertActionStyleCancel handler:^(UIAlertAction *_) {
+        [[NSUserDefaults standardUserDefaults] setDouble:[[NSDate date] timeIntervalSince1970] forKey:@"meow_last_dismiss"];
+    }]];
+
+    [top presentViewController:a animated:YES completion:^{
+        [ELKRuntimeHelper diagLog:@"弹窗已弹出"];
+    }];
+}
+
 __attribute__((constructor))
 static void ELKFileSaverInit(void) {
+    [ELKRuntimeHelper diagLog:@"constructor 执行 v" MY_VERSION];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        NSLog(@"[喵喵] 🚀 v" MY_VERSION " 已加载");
+        [ELKRuntimeHelper diagLog:@"主线程初始化 v" MY_VERSION];
         [ELKMenuHook install];
 
         // 后台预加载文件列表（更新按钮角标）
@@ -55,24 +92,7 @@ static void ELKFileSaverInit(void) {
 
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
-            // ── 一天内静音检测 ──
-            NSTimeInterval last = [[NSUserDefaults standardUserDefaults] doubleForKey:@"meow_last_dismiss"];
-            if ([[NSDate date] timeIntervalSince1970] - last < 86400) return;
-
-            UIAlertController *a = [UIAlertController
-                alertControllerWithTitle:[NSString stringWithFormat:@"🐱 喵喵插件  v" MY_VERSION]
-                message:[NSString stringWithFormat:@"%@\n\n━━━━━━━━━━━━━━━━━━━━\n%@\n━━━━━━━━━━━━━━━━━━━━\n\n✅ 注入成功\n长按导航栏标题 1.5 秒激活工具箱", timeGreeting(), randomTip()]
-                preferredStyle:UIAlertControllerStyleAlert];
-            [a addAction:[UIAlertAction actionWithTitle:@"喵～" style:UIAlertActionStyleDefault handler:nil]];
-            [a addAction:[UIAlertAction actionWithTitle:@"一天内别说了 🐱" style:UIAlertActionStyleCancel handler:^(UIAlertAction *_) {
-                [[NSUserDefaults standardUserDefaults] setDouble:[[NSDate date] timeIntervalSince1970] forKey:@"meow_last_dismiss"];
-            }]];
-
-            for (UIWindow *w in [UIApplication sharedApplication].windows) {
-                UIViewController *r = w.rootViewController;
-                while (r.presentedViewController) r = r.presentedViewController;
-                if (r) { [r presentViewController:a animated:YES completion:nil]; break; }
-            }
+            tryShowPopup(1);
         });
     });
 }

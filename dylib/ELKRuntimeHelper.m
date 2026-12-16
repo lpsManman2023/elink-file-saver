@@ -49,17 +49,78 @@
 }
 
 + (UIViewController *)topViewController {
-    // iOS 13+ 兼容方式获取 keyWindow
-    UIWindow *keyWin = nil;
-    for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
-        if ([scene isKindOfClass:[UIWindowScene class]]) {
-            for (UIWindow *w in ((UIWindowScene *)scene).windows) {
-                if (w.isKeyWindow) { keyWin = w; break; }
-            }
+    return [self topPresentingViewController];
+}
+
++ (UIViewController *)topPresentingViewController {
+    NSArray<UIWindow *> *wins = [self allWindows];
+    UIWindow *best = nil;
+    for (UIWindow *w in wins) {
+        if (w.isKeyWindow && w.rootViewController) { best = w; break; }
+    }
+    if (!best) {
+        for (UIWindow *w in wins) {
+            if (w.rootViewController) { best = w; break; }
         }
     }
-    if (!keyWin) keyWin = [UIApplication sharedApplication].keyWindow;
-    return [self topViewControllerFrom:keyWin.rootViewController];
+    if (!best) return nil;
+    return [self topViewControllerFrom:best.rootViewController];
+}
+
++ (NSArray<UIWindow *> *)allWindows {
+    NSMutableArray<UIWindow *> *result = [NSMutableArray array];
+    void (^add)(UIWindow *) = ^(UIWindow *w) {
+        if (w && ![result containsObject:w]) [result addObject:w];
+    };
+    @try {
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) {
+                for (UIWindow *w in ((UIWindowScene *)scene).windows) add(w);
+            }
+        }
+    } @catch (...) {}
+    @try {
+        for (UIWindow *w in [UIApplication sharedApplication].windows) add(w);
+    } @catch (...) {}
+    @try {
+        add([UIApplication sharedApplication].keyWindow);
+    } @catch (...) {}
+    @try {
+        id del = [UIApplication sharedApplication].delegate;
+        if ([del respondsToSelector:@selector(window)]) {
+            add((UIWindow *)[del window]);
+        }
+    } @catch (...) {}
+    return result;
+}
+
++ (void)diagLog:(NSString *)format, ... {
+    @try {
+        va_list args;
+        va_start(args, format);
+        NSString *msg = [[NSString alloc] initWithFormat:format arguments:args];
+        va_end(args);
+        NSLog(@"[喵喵] %@", msg);
+
+        NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/meow_diag.log"];
+        NSDateFormatter *df = [[NSDateFormatter alloc] init];
+        df.dateFormat = @"HH:mm:ss.SSS";
+        NSString *line = [NSString stringWithFormat:@"%@ %@\n", [df stringFromDate:[NSDate date]], msg];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        if (![fm fileExistsAtPath:path]) {
+            [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        } else {
+            NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+            if (fh) {
+                @try {
+                    [fh seekToEndOfFile];
+                    [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+                } @finally {
+                    [fh closeFile];
+                }
+            }
+        }
+    } @catch (...) {}
 }
 
 + (UIViewController *)topViewControllerFrom:(UIViewController *)vc {
