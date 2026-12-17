@@ -44,380 +44,27 @@ static NSString *timeGreeting(void) {
     return @"夜深了喵～ 🌙";
 }
 
-// ── 异常弹窗诊断 ──
-#pragma mark - Diagnostic
 
-static NSString *filteredStack(void) {
-    NSArray<NSString *> *stack = [NSThread callStackSymbols];
-    NSMutableArray<NSString *> *keep = [NSMutableArray array];
-    for (NSString *line in stack) {
-        if ([line containsString:@"ELKFileSaver"]) continue;
-        [keep addObject:line];
-        if (keep.count >= 12) break;
-    }
-    return [keep componentsJoinedByString:@"\n"];
+// ── 绕过客户端签名校验 (AppDelegate checkAppSignature) ──
+static void ELKBypass_checkAppSignature(id self, SEL _cmd) {
+    [ELKRuntimeHelper diagLog:@"[bypass] checkAppSignature skipped"];
 }
 
-static void saveDiag(NSString *cap) {
+static void ELKInstallSignatureBypass(void) {
     @try {
-        [[NSUserDefaults standardUserDefaults] setObject:cap forKey:@"meow_last_alert_diag"];
-        [[NSUserDefaults standardUserDefaults] synchronize];
-        [ELKRuntimeHelper diagLog:@"DIAG %@", cap];
-    } @catch (...) {}
-}
-
-static BOOL isSuspiciousText(NSString *text) {
-    if (text.length == 0) return NO;
-    NSArray<NSString *> *keys = @[@"不合法", @"非法", @"客户端", @"安全", @"校验", @"异常", @"风险",
-                                  @"版本", @"封", @"禁用", @"验证", @"未授权", @"拒绝"];
-    for (NSString *k in keys) {
-        if ([text containsString:k]) return YES;
-    }
-    return NO;
-}
-
-static void collectTexts(UIView *v, NSMutableArray<NSString *> *out, NSUInteger depth) {
-    if (!v || depth > 7 || out.count >= 40) return;
-    if ([v isKindOfClass:[UILabel class]]) {
-        NSString *t = ((UILabel *)v).text;
-        if (t.length) [out addObject:t];
-    } else if ([v isKindOfClass:[UITextView class]]) {
-        NSString *t = ((UITextView *)v).text;
-        if (t.length) [out addObject:t];
-    } else if ([v isKindOfClass:[UIButton class]]) {
-        NSString *t = [((UIButton *)v) titleForState:UIControlStateNormal];
-        if (t.length) [out addObject:t];
-    } else if ([v isKindOfClass:[UITextField class]]) {
-        NSString *t = ((UITextField *)v).text;
-        if (t.length) [out addObject:t];
-    }
-    for (UIView *sub in v.subviews) collectTexts(sub, out, depth + 1);
-}
-
-
-static void collectTextsDetailed(UIView *v, NSMutableArray<NSString *> *out, NSUInteger depth) {
-    if (!v || depth > 10 || out.count >= 80) return;
-    NSString *t = nil;
-    if ([v isKindOfClass:[UILabel class]]) t = ((UILabel *)v).text;
-    else if ([v isKindOfClass:[UITextView class]]) t = ((UITextView *)v).text;
-    else if ([v isKindOfClass:[UIButton class]]) t = [((UIButton *)v) titleForState:UIControlStateNormal];
-    else if ([v isKindOfClass:[UITextField class]]) t = ((UITextField *)v).text;
-    if (t.length) {
-        NSMutableArray<NSString *> *chain = [NSMutableArray array];
-        UIView *p = v;
-        for (int d = 0; p && d < 7; d++) {
-            [chain addObject:NSStringFromClass([p class])];
-            p = p.superview;
+        Class cls = NSClassFromString(@"AppDelegate");
+        if (!cls) cls = objc_getClass("AppDelegate");
+        if (!cls) {
+            [ELKRuntimeHelper diagLog:@"[bypass] AppDelegate not found"];
+            return;
         }
-        NSString *tt = t.length > 160 ? [t substringToIndex:160] : t;
-        [out addObject:[NSString stringWithFormat:@"%@ [%@] \"%@\"", NSStringFromClass([v class]), [chain componentsJoinedByString:@"<-"], tt]];
-    }
-    for (UIView *sub in v.subviews) collectTextsDetailed(sub, out, depth + 1);
-}
-
-static void appendWindowLog(NSString *event) {
-    @try {
-        NSString *stack = filteredStack();
-        NSString *entry = [NSString stringWithFormat:@"%@\n%@", event, stack];
-        [ELKRuntimeHelper diagLog:@"WIN %@", entry];
-        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-        NSMutableArray *arr = [[ud arrayForKey:@"meow_window_logs"] mutableCopy];
-        if (!arr) arr = [NSMutableArray array];
-        [arr addObject:entry];
-        while (arr.count > 8) [arr removeObjectAtIndex:0];
-        [ud setObject:arr forKey:@"meow_window_logs"];
-        [ud synchronize];
-    } @catch (...) {}
-}
-
-
-static void appendMZLog(NSString *event) {
-    @try {
-        [ELKRuntimeHelper diagLog:@"MZ %@", event];
-        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-        NSMutableArray *arr = [[ud arrayForKey:@"meow_mz_logs"] mutableCopy];
-        if (!arr) arr = [NSMutableArray array];
-        [arr addObject:event];
-        while (arr.count > 10) [arr removeObjectAtIndex:0];
-        [ud setObject:arr forKey:@"meow_mz_logs"];
-        [ud synchronize];
-    } @catch (...) {}
-}
-
-static void showDiagScreen(NSString *text);
-
-static Class g_mzClass = Nil;
-static id (*g_orig_mzInit)(id, SEL, UIViewController *) = NULL;
-static id hook_mzInit(id self, SEL _cmd, UIViewController *vc) {
-    id ret = g_orig_mzInit(self, _cmd, vc);
-    @try {
-        NSString *cn = vc ? NSStringFromClass([vc class]) : @"nil";
-        NSString *log = [NSString stringWithFormat:@"MZ init VC=%@", cn];
-        NSMutableArray<NSString *> *texts = [NSMutableArray array];
-        @try {
-            if (vc) collectTextsDetailed(vc.view, texts, 0);
-        } @catch (...) {}
-        NSString *joined = [texts componentsJoinedByString:@" | "];
-        if (joined.length) {
-            log = [log stringByAppendingFormat:@" texts=[%@]", joined.length > 1200 ? [joined substringToIndex:1200] : joined];
-        }
-        NSString *full = [NSString stringWithFormat:@"%@\n%@", log, filteredStack()];
-        appendMZLog(full);
-        if (isSuspiciousText(joined) || isSuspiciousText(cn)) {
-            saveDiag(full);
-        }
-    } @catch (...) {}
-    return ret;
-}
-
-static void (*g_orig_mzPresent)(id, SEL, BOOL, id) = NULL;
-static void hook_mzPresent(id self, SEL _cmd, BOOL animated, id completion) {
-    g_orig_mzPresent(self, _cmd, animated, completion);
-    @try {
-        id pvc = nil;
-        @try { pvc = [self valueForKey:@"presentingFSViewController"]; } @catch (...) {}
-        if (!pvc) { @try { pvc = [self valueForKey:@"presentedFSViewController"]; } @catch (...) {} }
-        NSString *cn = pvc ? NSStringFromClass([pvc class]) : @"nil";
-        NSMutableArray<NSString *> *texts = [NSMutableArray array];
-        @try {
-            if ([pvc isKindOfClass:[UIViewController class]]) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
-                               dispatch_get_main_queue(), ^{
-                    NSMutableArray<NSString *> *t2 = [NSMutableArray array];
-                    @try { collectTextsDetailed(((UIViewController *)pvc).view, t2, 0); } @catch (...) {}
-                    NSString *j2 = [t2 componentsJoinedByString:@" | "];
-                    NSString *f2 = [NSString stringWithFormat:@"MZ present(after) contentVC=%@ texts=[%@]", cn, j2];
-                    appendMZLog(f2);
-                });
-                collectTextsDetailed(((UIViewController *)pvc).view, texts, 0);
-            }
-        } @catch (...) {}
-        NSString *joined = [texts componentsJoinedByString:@" | "];
-        NSString *log = [NSString stringWithFormat:@"MZ present contentVC=%@ texts=[%@]", cn,
-                         joined.length > 1200 ? [joined substringToIndex:1200] : joined];
-        NSString *full = [NSString stringWithFormat:@"%@\n%@", log, filteredStack()];
-        appendMZLog(full);
-        if (isSuspiciousText(joined) || isSuspiciousText(cn)) {
-            saveDiag(full);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{ showDiagScreen(full); });
-        }
-    } @catch (...) {}
-}
-
-static void installMZHooks(void) {
-    if (g_mzClass) return;
-    @try {
-        g_mzClass = NSClassFromString(@"MZFormSheetController");
-        if (!g_mzClass) return;
-        Method mi = class_getInstanceMethod(g_mzClass, @selector(initWithViewController:));
-        if (mi) {
-            g_orig_mzInit = (void *)method_getImplementation(mi);
-            method_setImplementation(mi, (IMP)hook_mzInit);
-        }
-        Method mp = class_getInstanceMethod(g_mzClass, NSSelectorFromString(@"presentAnimated:completionHandler:"));
-        if (mp) {
-            g_orig_mzPresent = (void *)method_getImplementation(mp);
-            method_setImplementation(mp, (IMP)hook_mzPresent);
-        }
-        [ELKRuntimeHelper diagLog:@"MZ hooks installed init=%p present=%p", (void *)g_orig_mzInit, (void *)g_orig_mzPresent];
-    } @catch (...) {}
-}
-
-static void (*g_orig_makeKeyAndVisible)(id, SEL) = NULL;
-static void (*g_orig_setRootVC)(id, SEL, UIViewController *) = NULL;
-
-static void hook_makeKeyAndVisible(id self, SEL _cmd) {
-    @try {
-        UIWindow *w = (UIWindow *)self;
-        NSString *rc = w.rootViewController ? NSStringFromClass([w.rootViewController class]) : @"nil";
-        if (![rc containsString:@"ELK"] && ![ELKRuntimeHelper isOverlayWindow:w]) {
-            appendWindowLog([NSString stringWithFormat:@"makeKeyAndVisible win=%@ level=%.0f rootVC=%@",
-                             NSStringFromClass([w class]), w.windowLevel, rc]);
-        }
-    } @catch (...) {}
-    g_orig_makeKeyAndVisible(self, _cmd);
-}
-
-static void hook_setRootVC(id self, SEL _cmd, UIViewController *vc) {
-    @try {
-        UIWindow *w = (UIWindow *)self;
-        NSString *rc = vc ? NSStringFromClass([vc class]) : @"nil";
-        if (![rc containsString:@"ELK"] && ![ELKRuntimeHelper isOverlayWindow:w]) {
-            appendWindowLog([NSString stringWithFormat:@"setRootVC win=%@ level=%.0f vc=%@",
-                             NSStringFromClass([w class]), w.windowLevel, rc]);
-        }
-    } @catch (...) {}
-    g_orig_setRootVC(self, _cmd, vc);
-}
-
-static void scanForAlert(int tick) {
-    if (tick > 120) return;
-    @try {
-        NSArray<UIWindow *> *wins = [ELKRuntimeHelper allWindows];
-        for (UIWindow *w in wins) {
-            if ([ELKRuntimeHelper isOverlayWindow:w]) continue;
-            NSString *rc = w.rootViewController ? NSStringFromClass([w.rootViewController class]) : @"nil";
-            if ([rc containsString:@"ELKDiag"]) continue;
-            NSMutableArray<NSString *> *texts = [NSMutableArray array];
-            collectTextsDetailed(w, texts, 0);
-            if (texts.count == 0) continue;
-            NSString *joined = [texts componentsJoinedByString:@" | "];
-            if ([joined containsString:@"喵喵插件"] || [joined containsString:@"上次异常诊断"]) continue;
-            if (isSuspiciousText(joined)) {
-                NSMutableString *cap = [NSMutableString string];
-                [cap appendFormat:@"SCAN tick=%d windows=%lu\nWindow=%@ level=%.0f rootVC=%@\nTexts:\n%@\n",
-                    tick, (unsigned long)wins.count, NSStringFromClass([w class]), w.windowLevel, rc, joined];
-                NSArray *logs = [[NSUserDefaults standardUserDefaults] arrayForKey:@"meow_window_logs"];
-                if (logs.count) {
-                    [cap appendString:@"\nRecent window events:\n"];
-                    NSUInteger start = logs.count > 5 ? logs.count - 5 : 0;
-                    for (NSUInteger i = start; i < logs.count; i++) {
-                        [cap appendFormat:@"---\n%@\n", logs[i]];
-                    }
-                }
-                NSArray *mzlogs = [[NSUserDefaults standardUserDefaults] arrayForKey:@"meow_mz_logs"];
-                if (mzlogs.count) {
-                    [cap appendString:@"\nRecent MZFormSheet events:\n"];
-                    NSUInteger start = mzlogs.count > 8 ? mzlogs.count - 8 : 0;
-                    for (NSUInteger i = start; i < mzlogs.count; i++) {
-                        [cap appendFormat:@"===\n%@\n", mzlogs[i]];
-                    }
-                }
-                saveDiag(cap);
-                return;
-            }
-        }
-    } @catch (...) {}
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ scanForAlert(tick + 1); });
-}
-
-static UIAlertController *(*g_orig_alertController)(id, SEL, NSString *, NSString *, UIAlertControllerStyle) = NULL;
-static void (*g_orig_presentVC)(id, SEL, UIViewController *, BOOL, void (^)(void)) = NULL;
-static BOOL g_alertHooksInstalled = NO;
-
-static UIAlertController *hook_alert(id self, SEL _cmd, NSString *title, NSString *message, UIAlertControllerStyle style) {
-    @try {
-        BOOL ours = (title.length && [title containsString:@"喵喵插件"]);
-        if (!ours) {
-            NSString *all = [NSString stringWithFormat:@"%@ %@", title ?: @"", message ?: @""];
-            NSString *stack = filteredStack();
-            NSString *cap = [NSString stringWithFormat:@"UIAlert title=[%@] message=[%@]\n%@", title ?: @"", message ?: @"", stack];
-            if (isSuspiciousText(all)) {
-                saveDiag(cap);
-                NSString *extra = [NSString stringWithFormat:@"\n\n[诊断 v" MY_VERSION @"]\n%@", stack];
-                message = message.length ? [message stringByAppendingString:extra] : extra;
-            } else {
-                [ELKRuntimeHelper diagLog:@"%@", cap];
-            }
-        }
-    } @catch (...) {}
-    return g_orig_alertController(self, _cmd, title, message, style);
-}
-
-static void hook_presentVC(id self, SEL _cmd, UIViewController *vc, BOOL animated, void (^completion)(void)) {
-    @try {
-        NSString *cn = vc ? NSStringFromClass([vc class]) : @"nil";
-        if (vc && ![cn containsString:@"UIAlertController"] && ![cn containsString:@"ELKDiag"] && ![cn containsString:@"ELKFile"]) {
-            NSString *stack = filteredStack();
-            [ELKRuntimeHelper diagLog:@"present VC=%@\n%@", cn, stack];
-            __weak UIViewController *weakVC = vc;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{
-                UIViewController *svc = weakVC;
-                if (!svc) return;
-                @try {
-                    NSMutableArray<NSString *> *texts = [NSMutableArray array];
-                    collectTexts(svc.view, texts, 0);
-                    if (texts.count) {
-                        NSString *joined = [texts componentsJoinedByString:@" | "];
-                        if (joined.length > 800) joined = [joined substringToIndex:800];
-                        NSString *cap = [NSString stringWithFormat:@"present %@ texts=[%@]\n%@", cn, joined, stack];
-                        if (isSuspiciousText(joined)) saveDiag(cap);
-                        else [ELKRuntimeHelper diagLog:@"%@", cap];
-                    }
-                } @catch (...) {}
-            });
-        }
-    } @catch (...) {}
-    g_orig_presentVC(self, _cmd, vc, animated, completion);
-}
-
-static void installAlertHooks(void) {
-    if (g_alertHooksInstalled) return;
-    g_alertHooksInstalled = YES;
-    @try {
-        Method m = class_getClassMethod([UIAlertController class],
-                                        @selector(alertControllerWithTitle:message:preferredStyle:));
+        Method m = class_getInstanceMethod(cls, NSSelectorFromString(@"checkAppSignature"));
         if (m) {
-            g_orig_alertController = (void *)method_getImplementation(m);
-            method_setImplementation(m, (IMP)hook_alert);
+            method_setImplementation(m, (IMP)ELKBypass_checkAppSignature);
+            [ELKRuntimeHelper diagLog:@"[bypass] checkAppSignature hooked on %@", NSStringFromClass(cls)];
+        } else {
+            [ELKRuntimeHelper diagLog:@"[bypass] checkAppSignature method not found"];
         }
-    } @catch (...) {}
-    @try {
-        Method pm = class_getInstanceMethod([UIViewController class],
-                                            @selector(presentViewController:animated:completion:));
-        if (pm) {
-            g_orig_presentVC = (void *)method_getImplementation(pm);
-            method_setImplementation(pm, (IMP)hook_presentVC);
-        }
-    } @catch (...) {}
-    @try {
-        Method mk = class_getInstanceMethod([UIWindow class], @selector(makeKeyAndVisible));
-        if (mk) {
-            g_orig_makeKeyAndVisible = (void *)method_getImplementation(mk);
-            method_setImplementation(mk, (IMP)hook_makeKeyAndVisible);
-        }
-    } @catch (...) {}
-    @try {
-        Method sr = class_getInstanceMethod([UIWindow class], @selector(setRootViewController:));
-        if (sr) {
-            g_orig_setRootVC = (void *)method_getImplementation(sr);
-            method_setImplementation(sr, (IMP)hook_setRootVC);
-        }
-    } @catch (...) {}
-}
-
-@interface ELKDiagViewController : UIViewController
-@property (nonatomic, copy) NSString *logText;
-@end
-@implementation ELKDiagViewController
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.view.backgroundColor = [UIColor systemBackgroundColor];
-    self.title = @"上次异常诊断";
-    UITextView *tv = [[UITextView alloc] initWithFrame:CGRectMake(0, 0, 0, 0)];
-    tv.translatesAutoresizingMaskIntoConstraints = NO;
-    tv.editable = NO;
-    tv.selectable = YES;
-    tv.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
-    tv.text = self.logText.length ? self.logText : @"无记录";
-    [self.view addSubview:tv];
-    [NSLayoutConstraint activateConstraints:@[
-        [tv.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
-        [tv.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [tv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [tv.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-    ]];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-        initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeAction)];
-}
-- (void)closeAction {
-    [self dismissViewControllerAnimated:YES completion:nil];
-}
-@end
-
-static void showDiagScreen(NSString *text) {
-    @try {
-        UIViewController *host = [ELKRuntimeHelper overlayPresenter];
-        if (!host) return;
-        ELKDiagViewController *d = [[ELKDiagViewController alloc] init];
-        d.logText = text;
-        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:d];
-        nav.modalPresentationStyle = UIModalPresentationFullScreen;
-        nav.navigationBar.barStyle = UIBarStyleBlack;
-        [host presentViewController:nav animated:YES completion:nil];
     } @catch (...) {}
 }
 
@@ -459,21 +106,6 @@ static void tryShowPopup(int attempt) {
         [ELKRuntimeHelper dismissOverlayWindow];
     }]];
 
-    NSString *lastDiag = [[NSUserDefaults standardUserDefaults] stringForKey:@"meow_last_alert_diag"];
-    if (lastDiag.length > 0) {
-        [a addAction:[UIAlertAction actionWithTitle:@"🩺 上次异常诊断" style:UIAlertActionStyleDefault handler:^(UIAlertAction *_) {
-            @try {
-                UIViewController *host = [ELKRuntimeHelper overlayPresenter];
-                if (!host) return;
-                ELKDiagViewController *d = [[ELKDiagViewController alloc] init];
-                d.logText = lastDiag;
-                UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:d];
-                nav.modalPresentationStyle = UIModalPresentationFullScreen;
-                [host presentViewController:nav animated:YES completion:nil];
-            } @catch (...) {}
-        }]];
-    }
-
     [top presentViewController:a animated:YES completion:^{
         [ELKRuntimeHelper diagLog:@"弹窗已弹出 src=%@", source];
     }];
@@ -482,8 +114,7 @@ static void tryShowPopup(int attempt) {
 __attribute__((constructor))
 static void ELKFileSaverInit(void) {
     [ELKRuntimeHelper diagLog:@"constructor 执行 v" MY_VERSION];
-    installAlertHooks();
-    installMZHooks();
+    ELKInstallSignatureBypass();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [ELKRuntimeHelper diagLog:@"主线程初始化 v" MY_VERSION];
@@ -492,24 +123,14 @@ static void ELKFileSaverInit(void) {
             [haptic prepare];
             [haptic notificationOccurred:UINotificationFeedbackTypeSuccess];
         } @catch (...) {}
-        installMZHooks();
         [ELKMenuHook install];
 
         // 后台预加载文件列表（更新按钮角标）
         [ELKFileExporter preloadFileList];
 
-        scanForAlert(0);
-        NSString *lastDiag = [[NSUserDefaults standardUserDefaults] stringForKey:@"meow_last_alert_diag"];
-        if (lastDiag.length > 0) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{
-                showDiagScreen(lastDiag);
-            });
-        } else {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{
-                tryShowPopup(1);
-            });
-        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            tryShowPopup(1);
+        });
     });
 }
