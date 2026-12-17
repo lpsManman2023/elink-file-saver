@@ -3,7 +3,9 @@
 长按导航栏标题 1.5 秒 → 隐藏工具箱 → 文件导出 / 水印去除。
 UI 上完全无痕，外人不可见。
 
-> 适用于 TrollStore (巨魔商店) + TrollFools 用户，iOS 14+，无需越狱。
+> 支持两种安装方式：
+> 1. **TrollStore（巨魔）+ TrollFools**：iOS 14 ~ 17.0，无需越狱
+> 2. **企业证书签名（LCSIGN）+ 官方原包预注入**：iOS 17+ / iOS 27.3 已验证（见下方「iOS 27 企业证书方案」）
 
 ---
 
@@ -51,6 +53,49 @@ eLink 文件存储在 App 沙箱：
 
 水印：按类名精准隐藏，不碰文字内容，换账号不影响。
 ```
+
+---
+
+## iOS 27 企业证书方案（LCSIGN 签名，已验证成功）
+
+适用于无法使用 TrollStore、只能用企业证书签名的设备（新手机 iOS 27.3 实测通过）。
+
+### 关键结论（避坑）
+
+1. **必须使用官方原包**
+   - 官方分发页：`https://app.csg.cn:8801` → iOS 版 → getplist → realdownload
+   - 文件名形如 `weworklocal_bazel_3.5.0.16160_iphone_..._upload.ipa`
+   - 不要用第三方改过的包（通常缺少主包 `embedded.mobileprovision` / `_CodeSignature/CodeResources`、`Info.plist` 被改、还带 `.Dump_GBLW.txt` 水印）
+
+2. **注入位置：`Frameworks/App.framework/App`**
+   - 给 `App.framework/App` 增加一条 `LC_LOAD_WEAK_DYLIB @rpath/ELKFileSaver_vXX.dylib`
+   - dylib 放到 `Payload/wework.app/Frameworks/ELKFileSaver_vXX.dylib`
+   - **主程序 `wework`、`Info.plist`、`embedded.mobileprovision` 保持原样不动**
+
+3. **「当前客户端不合法，请在官方渠道下载」的根因与绕过**
+   - 启动调用链：`application:didFinishLaunchingWithOptions:` → `doLightLaunchingTask:` → `initWindowAndRootView:` → `doHeavyLaunchingTask:` → **`-[AppDelegate checkAppSignature]`** → **`-[AppDelegate p_showAlertAndExitAppAfterCheck]`**
+   - 弹窗载体：`MZFormSheetWindow` / `MZFormSheetController` 内的 `WWKAlertStyleAlertViewController`（`QMUILabel` + `QMUIButton`），文案 key：`WWLK$::LOCAL::INVALID_CLIENT` / `WWLK$::BUTTON::OK`
+   - `checkAppSignature` 会读取 `wework_custom_build.config` 中的 `EnableRecodeSign` / `EnableRecodeSignCheckFileExist` / `ReleaseTeamId`，并检查主包 `embedded.mobileprovision` 的 TeamID 是否匹配
+   - LCSIGN 签名会改动主程序（添加 `LC_RPATH @executable_path`、双 CodeDirectory，主程序体积变大）并重写 `Info.plist`（转 binary plist、修改文件共享 key），会触发该校验
+   - **v32+ 已内置绕过**：在 dylib 构造器里将 `-[AppDelegate checkAppSignature]` 替换为空实现，不再弹窗也不退出
+
+### 操作步骤
+
+1. 取得**官方原包 IPA**（不要用改包）
+2. 把 `ELKFileSaver_v32+.dylib` 预注入到官方包的 `App.framework/App`（只加弱加载依赖 + dylib 文件）
+3. 用 **LCSIGN** 签名：
+   - 保持固定的签名设置（不要混用其他签名工具）
+   - 不需要再用签名工具内置的"注入 dylib"功能
+4. 手机上安装后打开 eLink：
+   - 应弹出 `🐱 喵喵插件 v32` 弹窗
+   - 不再出现「当前客户端不合法，请在官方渠道下载」
+   - 进入聊天页，长按导航栏标题 1.5 秒 → 工具箱 → 文件浏览器 / 导出 / 水印
+
+### 注意
+
+- 必须使用 **v32 或更高版本**（带 `checkAppSignature` 绕过）；旧版 v24~v31 在 LCSIGN 签名下会弹「当前客户端不合法」后闪退
+- 若以后 eLink 更新，需要重新注入并确认 `-[AppDelegate checkAppSignature]` 仍在；如果又弹「不合法」，说明校验逻辑有变化，需要重新分析
+- 本地校验绕过不代表服务端没有风控，请自行评估账号风险
 
 ---
 
@@ -166,6 +211,9 @@ A: 支持。所有版本通用，不依赖 IPA 文件。
 
 **Q: 水印去除没效果？**
 A: 工具箱 → `🕵️ 标记水印视图` → 手动标记当前页面水印类名即可。
+
+**Q: iOS 27 企业签/LCSIGN 安装后弹「当前客户端不合法，请在官方渠道下载」并闪退？**
+A: 升级到 **v32+**（内置绕过 `-[AppDelegate checkAppSignature]`），并使用**官方原包**作为底包，只注入到 `App.framework/App`，主程序 `wework` 不要改。详见上方「iOS 27 企业证书方案」。
 
 ---
 
