@@ -147,7 +147,7 @@ static void appendMZLog(NSString *event) {
 static void showDiagScreen(NSString *text);
 
 static Class g_mzClass = Nil;
-static void (*g_orig_mzInit)(id, SEL, UIViewController *) = NULL;
+static id (*g_orig_mzInit)(id, SEL, UIViewController *) = NULL;
 static id hook_mzInit(id self, SEL _cmd, UIViewController *vc) {
     id ret = g_orig_mzInit(self, _cmd, vc);
     @try {
